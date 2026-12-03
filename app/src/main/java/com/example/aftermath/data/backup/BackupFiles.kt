@@ -24,7 +24,7 @@ class BackupFiles @Inject constructor(
     private val preferences: Preferences, private val barrier: SyncBarrier
 ) {
     private val tables = listOf("accounts", "sms", "entries", "entry_revisions", "review", "tombstones",
-        "periods", "budget_revisions", "configuration")
+        "periods", "budget_revisions", "configuration", "planned_bills", "planned_bill_payments")
     private val maxBytes = 64 * 1024 * 1024
 
     suspend fun export(uri: Uri, password: CharArray) = withContext(Dispatchers.IO) {
@@ -34,7 +34,7 @@ class BackupFiles @Inject constructor(
                 if (!key.name.startsWith("notice.") && (value is String || value is Boolean)) settings.put(key.name, value)
             }
             val payload = db.withTransaction {
-                JSONObject().put("version", 1).put("preferences", settings).also { document ->
+                JSONObject().put("version", 2).put("preferences", settings).also { document ->
                     val sql = db.openHelper.writableDatabase
                     tables.forEach { table ->
                         val data = JSONArray()
@@ -83,7 +83,8 @@ class BackupFiles @Inject constructor(
             val decoded = BackupCipher.decrypt(data, password)
             try { JSONObject(decoded.decodeToString(throwOnInvalidSequence = true)) } finally { decoded.fill(0) }
         } finally { password.fill('\u0000') }
-        require(document.getInt("version") == 1)
+        val version = document.getInt("version")
+        require(version in 1..2)
         val settings = document.getJSONObject("preferences")
         val parsedSettings = settings.keys().asSequence().associateWith { settings.get(it) }
         require(parsedSettings.values.all { it is Boolean || it is String })
@@ -98,7 +99,8 @@ class BackupFiles @Inject constructor(
             tables.forEach { table ->
                 val names = columns.getValue(table)
                 val insert = "INSERT INTO $table (${names.joinToString(",")}) VALUES (${names.joinToString(",") { "?" }})"
-                val records = document.getJSONArray(table)
+                    val records = if (version == 1 && table in setOf("planned_bills", "planned_bill_payments")) JSONArray()
+                        else document.getJSONArray(table)
                 for (index in 0 until records.length()) {
                     val row = records.getJSONObject(index)
                     require(row.keys().asSequence().toSet() == names.toSet())
@@ -152,6 +154,12 @@ class BackupFiles @Inject constructor(
             "periods", "budget_revisions" -> {
                 require(row.get("amount") is Number && row.getLong("amount") >= 0)
                 YearMonth.parse(row.getString("month"))
+            }
+            "planned_bills" -> {
+                require(row.get("name") is String && row.getString("name").trim().length in 1..80)
+                require(row.get("amount") is Number && row.getLong("amount") > 0)
+                require(row.isNull("matchDescription") || (row.get("matchDescription") is String &&
+                    row.getString("matchDescription").trim().length in 3..200))
             }
             "configuration" -> {
                 require(row.getInt("id") == 1 && (row.isNull("recurring") || row.getLong("recurring") >= 0))

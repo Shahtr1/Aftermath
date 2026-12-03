@@ -23,8 +23,8 @@ data class RecurringCharge(val description: String, val amount: Long, val lastOb
 
 object Insights {
     fun recurringCharges(charges: List<ObservedCharge>): List<RecurringCharge> {
-        val groups = charges.groupBy {
-            it.description.trim().replace(Regex("\\s+"), " ").lowercase(java.util.Locale.ROOT) to it.amount
+        val groups = charges.filter { billPaymentDescription(it.description) != null }.groupBy {
+            billMatchDescription(it.description) to it.amount
         }
         return groups.values.mapNotNull { matches ->
             val monthly = matches.groupBy { YearMonth.from(LocalDate.ofEpochDay(it.day)) }
@@ -62,23 +62,26 @@ object Insights {
         val average = days.takeIf { it.isNotEmpty() }?.let { sum(it.map { day -> day.debits }) / it.size.toBigInteger() }
         val weekday = days.groupBy { it.day.dayOfWeek }
             .mapValues { (_, totals) -> sum(totals.map { it.debits }) / totals.size.toBigInteger() }
-        val sorted = spending.map { it.debits }.sorted()
+        val everydaySpending = spending.map { day ->
+            day.copy(debits = day.debits - (allowance?.bills?.coveredByDay?.get(day.day) ?: BigInteger.ZERO))
+        }.filter { it.debits.signum() > 0 }
+        val sorted = everydaySpending.map { it.debits }.sorted()
         val unusual = if (sorted.size < 7) emptyList() else {
             val median = sorted[sorted.size / 2]
             val threshold = median * 3.toBigInteger()
-            spending.filter { it.debits > threshold }.sortedByDescending { it.debits }.take(5)
+            everydaySpending.filter { it.debits > threshold }.sortedByDescending { it.debits }.take(5)
         }
         val current = grouped[YearMonth.from(today)].orEmpty()
         val forecast = if (allowance != null && today.dayOfMonth >= 7 && current.size >= 3 &&
             current.minOf { it.day }.dayOfMonth <= 3) {
             val elapsed = today.dayOfMonth.toBigInteger()
-            val future = (allowance.debits * (allowance.daysLeft - 1).toBigInteger()) / elapsed
-            val until = if (allowance.remaining.signum() <= 0) today else if (allowance.debits.signum() > 0) {
-                val (full, remainder) = (allowance.remaining * elapsed).divideAndRemainder(allowance.debits)
+            val future = (allowance.everydayDebits * (allowance.daysLeft - 1).toBigInteger()) / elapsed
+            val until = if (allowance.everydayRemaining.signum() <= 0) today else if (allowance.everydayDebits.signum() > 0) {
+                val (full, remainder) = (allowance.everydayRemaining * elapsed).divideAndRemainder(allowance.everydayDebits)
                 val crossing = full + if (remainder.signum() > 0) BigInteger.ONE else BigInteger.ZERO
                 if (crossing < allowance.daysLeft.toBigInteger()) today.plusDays(crossing.toLong()) else null
             } else null
-            Forecast(allowance.debits + future, allowance.remaining - future, until)
+            Forecast(allowance.debits + allowance.bills.reserved + future, allowance.everydayRemaining - future, until)
         } else null
         // Require observations near both edges of a contiguous run before projecting long-term debits.
         val observedMonths = months.associateBy { it.month }

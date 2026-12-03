@@ -12,6 +12,7 @@ import com.example.aftermath.core.database.LedgerDatabase
 import com.example.aftermath.data.EntryDraft
 import com.example.aftermath.data.EntryFilter
 import com.example.aftermath.data.Ledger
+import com.example.aftermath.data.backup.BackupCipher
 import com.example.aftermath.data.backup.BackupFiles
 import com.example.aftermath.data.sms.BankSms
 import com.example.aftermath.data.sms.IciciParser
@@ -32,6 +33,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,6 +63,10 @@ class BackupIntegrationTest {
             val original = ledger.search(EntryFilter()).first().single()
             ledger.saveEntry(EntryDraft(account, 4_321, Direction.CREDIT, ledger.today(), "Synthetic edit", null), id = original.id)
             ledger.setDeleted(setOf(original.id), true)
+            val bill = ledger.savePlannedBill(null, account, "Synthetic rent", 3_000, null)
+            ledger.saveEntry(EntryDraft(account, 2_000, Direction.DEBIT, ledger.today(), "Rent payment", null))
+            val payment = ledger.search(EntryFilter()).first().single().id
+            ledger.assignPlannedBill(payment, bill)
             prefs.set("widget.private", true)
             archive.export(uri, "portable passphrase".toCharArray())
             assertFalse(data.readBytes().decodeToString().contains(sample.body))
@@ -77,8 +83,20 @@ class BackupIntegrationTest {
             assertEquals(sample.body, ledger.dao.sms(requireNotNull(restored.smsId))?.body)
             assertEquals(listOf("Edited", "Deleted"), ledger.dao.revisions(restored.id).first().map { it.action })
             assertEquals(IngestOutcome.DUPLICATE, ingestor.ingest(sample))
-            assertEquals(100_000.toBigInteger(), ledger.dashboard().allowance?.remaining)
+            val dashboard = ledger.dashboard()
+            assertEquals(98_000.toBigInteger(), dashboard.allowance?.remaining)
+            assertEquals(1_000.toBigInteger(), dashboard.allowance?.bills?.reserved)
+            assertEquals(setOf(payment), dashboard.plannedBills.single().manualPaymentIds)
             assertEquals(true, prefs.values.first()[booleanPreferencesKey("widget.private")])
+
+            val legacy = JSONObject(BackupCipher.decrypt(data.readBytes(), "portable passphrase".toCharArray()).decodeToString())
+            legacy.put("version", 1)
+            legacy.remove("planned_bills")
+            legacy.remove("planned_bill_payments")
+            data.writeBytes(BackupCipher.encrypt(legacy.toString().encodeToByteArray(), "portable passphrase".toCharArray()))
+            archive.restore(uri, "portable passphrase".toCharArray())
+            assertTrue(ledger.dashboard().plannedBills.isEmpty())
+            assertEquals(98_000.toBigInteger(), ledger.dashboard().allowance?.remaining)
         } finally {
             db.close()
             scope.cancel()

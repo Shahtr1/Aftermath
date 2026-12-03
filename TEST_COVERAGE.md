@@ -4,7 +4,11 @@ The December 3, 2026 local verification run passed 41 JVM tests and 9 instrument
 
 ## Physical-device observations
 
-- The latest build passed 62 JVM tests and 17 Android tests on the A063. The in-app calendar rendered red date tiles, total spending, and its existing month arrows. Settings showed the three navigation rows, and Automatic backups opened at None with weekly, monthly, and yearly choices.
+- The shared-password build passed 67 JVM tests and 34 Android tests on the A063. The installed app recognized the existing monthly backup password and opened the manual backup file picker directly.
+- The guided bill setup build passed 67 JVM tests and 31 Android tests on the A063. The overview, manual form, and payment picker opened on-device, and the bank support footer disappeared from recurring suggestions.
+- The monthly payment list build passed 66 JVM tests and 30 Android tests on the A063. Lint reported 0 errors and 11 warnings.
+- The planned bills build passed 66 JVM tests and 27 Android tests on the A063. Lint reported 0 errors and 11 warnings. The Budget tab opened the planned bill editor on the installed build.
+- An earlier build passed 62 JVM tests and 17 Android tests on the A063. The in-app calendar rendered red date tiles, total spending, and its existing month arrows. Settings showed the three navigation rows, and Automatic backups opened at None with weekly, monthly, and yearly choices.
 - The launcher rendered the standalone heat-map widget. Masking the finance widget kept the dotted gauge visible and swapped the amount for a placeholder. Budget Health remained accessible without an amount mask or eye control.
 - Automatic backup date boundaries and Keystore protection have automated coverage. Android delivery after a scheduled due date and unattended writes through the selected folder are pending physical verification.
 - The dashboard gauge, Insights summary, and Sunday-first heat map were checked on the A063. November showed 30 accessible day tiles and four occupied background shades, and selecting another tile updated the details. Synchronization details and transaction filters were left collapsed. The existing launcher widget showed the new Budget Health page, scale, and percentages.
@@ -33,19 +37,23 @@ The December 3, 2026 local verification run passed 41 JVM tests and 9 instrument
 | Historical and live conflicts, original preservation and deletion | `LedgerIntegrationTest.concurrentHistoricalAndLiveIngestionAndDeletionAreIdempotent` uses an in-memory Room ledger |
 | Duplicate notices after corrections and permanent deletion | `LedgerIntegrationTest.alternateNotificationCannotBypassCorrectionOrPermanentDeletion` covers changed sender and timestamps |
 | Spending account and monthly recurrence | `LedgerIntegrationTest.correctionsAndMonthRolloverPreserveHistoricalAccountAndOriginalMessage` covers multi-month catch-up, account history, and corrections |
+| Planned monthly bills | `PlannedBillsTest` covers paise arithmetic, pace, next-month estimates, and forecasts. `LedgerIntegrationTest` covers synthetic SMS matching, ambiguous payments, manual assignment, edits, deletions, and account isolation. `PlannedBillEditorTest` covers entry and confirmation. `PlannedBillsWidgetTest` renders both finance widget views with synthetic bills. |
+| Monthly payment list | `PlannedBillEditorTest` covers searching by amount, filtering linked bills, opening the recorded payment, and filling the editor. `LedgerIntegrationTest` verifies that creating a bill links the selected current-month debit in the same transaction and rejects duplicate links. |
+| Guided bill setup | `PlannedBillEditorTest` covers setup from a recorded payment, the optional automatic matching control, and payment actions for paid and unpaid bills. `InsightsTest` covers bank support footers in recurring suggestions. |
 | Parser upgrade and archived financial alerts | `LedgerIntegrationTest.parserUpgradeRecoversOnlyPreviouslyOpenReviewsAndIsIdempotent` verifies that old open reviews can resolve once and ignored reviews stay ignored. `ParserMetadataTest` covers the sanitized ICICI transfer formats observed on-device and mixed-direction lookalikes. |
 | Review confirmation | `LedgerIntegrationTest.ambiguousAmountsMakeExactlyOneFinancialEffectAfterResolution` exercises the shared ledger |
 | Analytics | `InsightsTest.forecastingRequiresEvidenceAndPreservesActualCredits` checks forecast, exhaustion date and insufficient data. `InsightsTest.recurringDebitsRequireThreeConsecutiveMonthlyOccurrences` checks monthly recurrence and rejects a frequently visited merchant. |
 | Calendar and heat map | `CalendarAndBackupScheduleTest.februaryAlignsToSundayAndUsesDebitsInTheSelectedMonth` checks leap-year alignment, intensity, and the monthly debit total. |
 | Backup encryption and CSV | `BackupTest` checks authenticated round-trip, corruption, wrong password, randomized ciphertext and formula escaping |
 | Automatic backups | `CalendarAndBackupScheduleTest.backupCadenceUsesCalendarMonthsAndYears` checks cadence dates. `AutomaticBackupSecretTest` exercises the Keystore wrapper and portable archive encryption. |
-| Backup ledger round trip | `BackupIntegrationTest.archiveRestoresCorrectionsAndDeletionAndInvalidPasswordPreservesLedger` uses Room and isolated DataStore and verifies a wrong password leaves the ledger intact |
-| At-rest ledger | `EncryptedDatabaseTest.fileBackedLedgerReopensAndItsHeaderIsEncrypted` exercises SQLCipher, Keystore, persistence and the encrypted file header |
+| Saved backup password | `BackupPasswordReuseTest` covers repeated exports, reuse of an existing automatic backup password, disabling the schedule, and restoring archives after a password change. |
+| Backup ledger round trip | `BackupIntegrationTest.archiveRestoresCorrectionsAndDeletionAndInvalidPasswordPreservesLedger` verifies that archives preserve planned bills and manual links, version 1 archives still restore, and a wrong password leaves the ledger intact |
+| At-rest ledger | `EncryptedDatabaseTest` exercises SQLCipher, Keystore, persistence, the encrypted file header, and a version 1 to 2 migration with existing transactions |
 | Compose | `NavigationTest.homeShowsAllowanceAndTheTwoSectionsBeginCollapsed` checks the Home allowance and filter expansion. `AllowanceGaugeTest` checks low and exhausted allowance warnings. |
 
 ## Outstanding verification
 
-The specification’s full integration and UI matrix is broader than the tests listed above. Remaining gaps include recovery from process death and permission revocation mid-import, delivery of a fresh ICICI message, missed-message recovery, Android background scheduling and notifications, launcher resizing and multi-instance behavior, backup replacement through an interactive document provider, screen-lock behavior, exhaustive transaction/filter/calendar operations, and physical-device benchmarks. A baseline Room schema exists. Migration tests become applicable once an earlier supported schema exists.
+Remaining system checks include recovery from process death and permission revocation mid-import, live carrier delivery, missed-message recovery, Android background scheduling and notifications, launcher resizing and multi-instance behavior, backup replacement through an interactive document provider, screen-lock behavior, exhaustive transaction/filter/calendar operations, and physical-device benchmarks.
 
 ## Known implementation gaps
 

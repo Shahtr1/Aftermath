@@ -22,7 +22,8 @@ data class Dashboard(
     val period: BudgetPeriod?,
     val allowance: Allowance?,
     val recent: List<Entry>,
-    val reviewCount: Int
+    val reviewCount: Int,
+    val plannedBills: List<PlannedBillStatus> = emptyList()
 )
 
 data class EntryDraft(
@@ -105,6 +106,65 @@ class Ledger @Inject constructor(
         if (recurring) dao.configure(config.copy(recurring = amount, initializedThrough = key))
     }
 
+    suspend fun savePlannedBill(
+        id: Long?, account: Long, name: String, amount: Long, matchDescription: String?, paymentId: Long? = null
+    ) =
+        db.withTransaction {
+            require(dao.configuration()?.accountId == account)
+            val title = name.trim()
+            val description = matchDescription?.trim()?.takeIf { it.isNotEmpty() }
+            require(title.length in 1..80 && amount > 0 && (description == null || description.length in 3..200))
+            if (id == null) {
+                if (paymentId != null) {
+                    val today = today()
+                    val entry = requireNotNull(dao.entry(paymentId))
+                    require(entry.isCurrentBillDebit(account, today))
+                    requireUnassignedBillPayment(paymentId, account, today)
+                }
+                val billId = dao.insertPlannedBill(PlannedBill(accountId = account, name = title, amount = amount,
+                    matchDescription = description))
+                if (paymentId != null) dao.linkPlannedBillPayment(PlannedBillPayment(paymentId, billId))
+                billId
+            } else {
+                require(paymentId == null)
+                val bill = requireNotNull(dao.plannedBill(id))
+                require(bill.accountId == account)
+                dao.updatePlannedBill(bill.copy(name = title, amount = amount, matchDescription = description))
+                id
+            }
+        }
+
+    suspend fun removePlannedBill(id: Long) = db.withTransaction {
+        val bill = requireNotNull(dao.plannedBill(id))
+        require(dao.configuration()?.accountId == bill.accountId)
+        dao.deletePlannedBill(bill)
+    }
+
+    suspend fun assignPlannedBill(entryId: Long, billId: Long?, onlyUnassigned: Boolean = false) = db.withTransaction {
+        val entry = requireNotNull(dao.entry(entryId))
+        val account = requireNotNull(dao.configuration()?.accountId)
+        val today = today()
+        require(entry.isCurrentBillDebit(account, today))
+        if (billId == null) dao.unlinkPlannedBillPayment(entryId)
+        else {
+            require(dao.plannedBill(billId)?.accountId == account)
+            if (onlyUnassigned) requireUnassignedBillPayment(entryId, account, today)
+            dao.linkPlannedBillPayment(PlannedBillPayment(entryId, billId))
+        }
+    }
+
+    private suspend fun requireUnassignedBillPayment(entryId: Long, account: Long, today: LocalDate) {
+        val bills = dao.plannedBills(account)
+        if (bills.isEmpty()) return
+        val first = YearMonth.from(today).atDay(1).toEpochDay()
+        val last = today.toEpochDay()
+        val prior = billReservations(bills, dao.budgetEntries(account, first, last),
+            dao.plannedBillPayments(account, first, last))
+        check(prior.statuses.none { it.includesPayment(entryId) }) {
+            "This transaction changed. Reopen it before editing."
+        }
+    }
+
     suspend fun dashboard(): Dashboard {
         initializePeriods()
         return db.withTransaction {
@@ -112,15 +172,25 @@ class Ledger @Inject constructor(
             val config = dao.configuration() ?: Configuration()
             val month = YearMonth.from(today)
             val period = dao.period(month.toString())
+            val first = month.atDay(1).toEpochDay()
+            val last = today.toEpochDay()
+            val account = period?.accountId ?: config.accountId
+            val bills = account?.let { dao.plannedBills(it) }.orEmpty()
+            val entries = if (account != null && (period != null || bills.isNotEmpty())) {
+                dao.budgetEntries(account, first, last)
+            } else emptyList()
+            val links = if (account != null && bills.isNotEmpty()) dao.plannedBillPayments(account, first, last) else emptyList()
+            val reservations = billReservations(bills, entries, links)
             val allowance = period?.let {
-                val entries = dao.budgetEntries(it.accountId, month.atDay(1).toEpochDay(), today.toEpochDay())
-                BudgetEngine.calculate(it.amount, config.recurring, today, dailyTotals(entries))
+                BudgetEngine.calculate(it.amount, config.recurring, today, dailyTotals(entries), reservations.budget)
             }
-            Dashboard(today, config, period, allowance, dao.recent(), dao.reviewCount())
+            Dashboard(today, config, period, allowance, dao.recent(), dao.reviewCount(), reservations.statuses)
         }
     }
 
-    fun observeFinancialChanges() = db.invalidationTracker.createFlow("configuration", "periods", "entries", "review")
+    fun observeFinancialChanges() = db.invalidationTracker.createFlow(
+        "configuration", "periods", "entries", "review", "planned_bills", "planned_bill_payments"
+    )
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun observeDashboard() = observeFinancialChanges().mapLatest { dashboard() }

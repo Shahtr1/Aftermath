@@ -61,36 +61,40 @@ class FinanceWidget : GlanceAppWidget() {
         provideContent {
             val dashboard by dashboards.collectAsState(initialDashboard)
             val hideByDefault by privacySetting.collectAsState(initialPrivacy)
-            val allowance = dashboard.allowance
-            val health = BudgetEngine.health(dashboard.period?.amount, allowance, dashboard.day)
             val prefs = currentState<Preferences>()
-            val showHealth = prefs[healthPageKey] == true
-            val private = hideByDefault || prefs[privacyKey] == true
-            val size = LocalSize.current
-            val compact = size.height < 105.dp
-            Column(GlanceModifier.fillMaxSize().background(WidgetBackground).padding(if (compact) 8.dp else 10.dp)) {
-                Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    val title = when {
-                        showHealth -> "Budget health"
-                        size.width < 154.dp && !hideByDefault -> "Allowance"
-                        else -> "Daily allowance"
-                    }
-                    Text(title, modifier = GlanceModifier.defaultWeight(),
-                        style = TextStyle(color = ColorProvider(WidgetForeground), fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium), maxLines = 1)
-                    if (!showHealth && !hideByDefault) {
-                        WidgetIconButton(if (private) R.drawable.ic_widget_eye_off else R.drawable.ic_widget_eye,
-                            if (private) "Show amounts" else "Hide amounts", actionRunCallback<ToggleWidgetPrivacy>())
-                    }
-                    WidgetIconButton(R.drawable.ic_widget_chevron_right,
-                        if (showHealth) "Show daily allowance" else "Show budget health",
-                        actionRunCallback<AdvanceWidget>(actionParametersOf(AdvanceWidget.showHealth to !showHealth)))
+            FinanceContent(dashboard.allowance, BudgetEngine.health(dashboard.period?.amount, dashboard.allowance, dashboard.day),
+                showHealth = prefs[healthPageKey] == true, hideByDefault = hideByDefault, hideAmounts = prefs[privacyKey] == true)
+        }
+    }
+
+    @Composable
+    internal fun FinanceContent(allowance: Allowance?, health: BudgetHealth?, showHealth: Boolean,
+                                hideByDefault: Boolean, hideAmounts: Boolean) {
+        val private = hideByDefault || hideAmounts
+        val size = LocalSize.current
+        val compact = size.height < 105.dp
+        Column(GlanceModifier.fillMaxSize().background(WidgetBackground).padding(if (compact) 8.dp else 10.dp)) {
+            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val title = when {
+                    showHealth -> "Budget health"
+                    size.width < 154.dp && !hideByDefault -> "Allowance"
+                    else -> "Daily allowance"
                 }
-                Box(GlanceModifier.fillMaxWidth().defaultWeight(), contentAlignment = Alignment.Center) {
-                    if (showHealth) BudgetHealthContent(health)
-                    else Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        DailyAllowanceContent(allowance, private, compact)
-                    }
+                Text(title, modifier = GlanceModifier.defaultWeight(),
+                    style = TextStyle(color = ColorProvider(WidgetForeground), fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium), maxLines = 1)
+                if (!showHealth && !hideByDefault) {
+                    WidgetIconButton(if (private) R.drawable.ic_widget_eye_off else R.drawable.ic_widget_eye,
+                        if (private) "Show amounts" else "Hide amounts", actionRunCallback<ToggleWidgetPrivacy>())
+                }
+                WidgetIconButton(R.drawable.ic_widget_chevron_right,
+                    if (showHealth) "Show daily allowance" else "Show budget health",
+                    actionRunCallback<AdvanceWidget>(actionParametersOf(AdvanceWidget.showHealth to !showHealth)))
+            }
+            Box(GlanceModifier.fillMaxWidth().defaultWeight(), contentAlignment = Alignment.Center) {
+                if (showHealth) BudgetHealthContent(health)
+                else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    DailyAllowanceContent(allowance, private, compact)
                 }
             }
         }
@@ -117,7 +121,7 @@ class FinanceWidget : GlanceAppWidget() {
                     fontWeight = FontWeight.Medium), maxLines = 1)
                 if (size.height >= 78.dp) {
                     allowance?.let {
-                        val spent = if (private) placeholder else Money.display(it.todayDebits)
+                        val spent = if (private) placeholder else Money.display(it.everydayDebitsToday)
                         Text("$spent spent today",
                             style = TextStyle(color = ColorProvider(Muted), fontSize = 10.sp), maxLines = 1)
                     }
@@ -169,6 +173,7 @@ class FinanceWidget : GlanceAppWidget() {
         val (label, color) = when (health.pace) {
             BudgetPace.ON_TRACK -> "On track" to Color(0xFFA8D7B4)
             BudgetPace.CAUTION -> "Above pace" to Color(0xFFDFC58D)
+            BudgetPace.BILLS_UNFUNDED -> "Bills underfunded" to Color(0xFFFF9494)
             BudgetPace.EXHAUSTED -> "Budget exhausted" to Color(0xFFFF9494)
             BudgetPace.OVERSPENDING -> "Overspending" to Color(0xFFFF9494)
         }
@@ -194,7 +199,10 @@ class FinanceWidget : GlanceAppWidget() {
             if (size.height >= 134.dp) {
                 Row(GlanceModifier.fillMaxWidth().padding(top = 6.dp)) {
                     Box(GlanceModifier.defaultWeight()) { HealthMetric("Month elapsed", "${health.elapsedPercent}%") }
-                    Box(GlanceModifier.defaultWeight()) { HealthMetric("Consumed", "${health.consumedPercent}%") }
+                    Box(GlanceModifier.defaultWeight()) {
+                        HealthMetric(if (health.usesPlannedBills) "Everyday used" else "Consumed",
+                            health.consumedPercent?.let { "$it%" } ?: "—")
+                    }
                 }
             }
         }

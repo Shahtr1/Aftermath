@@ -37,7 +37,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 
 @Composable
-fun BudgetPage(vm: FinanceViewModel, dashboard: Dashboard?, edit: (YearMonth) -> Unit) {
+fun BudgetPage(vm: FinanceViewModel, dashboard: Dashboard?, openEntry: (Long) -> Unit,
+               chooseAccount: () -> Unit, edit: (YearMonth) -> Unit) {
     val periods by remember { vm.ledger.dao.periods() }.collectAsStateWithLifecycle(emptyList())
     val revisions by remember { vm.ledger.dao.budgetRevisions() }.collectAsStateWithLifecycle(emptyList())
     val now = YearMonth.from(vm.ledger.today())
@@ -64,6 +65,7 @@ fun BudgetPage(vm: FinanceViewModel, dashboard: Dashboard?, edit: (YearMonth) ->
             if (dashboard?.config?.accountId != null) IconAction("✎", "Edit current budget") { edit(now) }
             else Empty("Select a spending account in Settings.")
         }
+        PlannedBillsSection(vm, dashboard, openEntry, chooseAccount)
         Section(vm, "budget.historical", "Historical budgets", summary = "${periods.count { it.month != now.toString() }} configured") {
             MonthControls(month, now.minusMonths(1)) { history = it.toString() }
             Metric("Historical budget", period?.amount?.let(Money::display) ?: "Budget not configured")
@@ -130,7 +132,7 @@ private fun ForecastDetails(forecast: Forecast?) {
     if (forecast == null) Empty("Insufficient current-month history for a forecast")
     else {
         Metric("Estimated month-end debits", Money.display(forecast.debits),
-            "Projects the observed debit rate over the remaining calendar days. Future credits and irregular expenses can change the result.")
+            "Includes recorded spending and unpaid planned bills, then projects the everyday spending rate over the remaining days.")
         Metric("Estimated budget remaining", Money.display(forecast.remaining))
         forecast.exhausted?.let { Metric("Estimated exhaustion", it.format(dateFormat)) }
     }
@@ -141,12 +143,7 @@ fun InsightsPage(vm: FinanceViewModel, dashboard: Dashboard?) {
     val summary = rememberInsights(vm, dashboard)
     val account = dashboard?.config?.accountId
     val today = dashboard?.day ?: vm.ledger.today()
-    val observed by remember(account, today) {
-        if (account == null) flowOf(emptyList()) else vm.ledger.dao.watchObservedCharges(account, today.toEpochDay())
-    }.collectAsStateWithLifecycle(emptyList())
-    val recurring by produceState(emptyList(), observed) {
-        value = withContext(Dispatchers.Default) { Insights.recurringCharges(observed) }
-    }
+    val recurring by rememberRecurringCharges(vm, account, today)
     val recurringTotal = remember(recurring, today) { Insights.recentRecurringTotal(recurring, today) }
     Page {
         FinancialInsightsPanel(summary, recurringTotal, today, account != null)

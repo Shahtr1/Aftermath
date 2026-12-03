@@ -105,7 +105,7 @@ fun FinanceNavigation(vm: FinanceViewModel, grantSms: () -> Unit,
             }
             composable("deleted") { Transactions(vm, true, openEntry, {}, {}, delete) }
             composable("budget") {
-                BudgetPage(vm, dashboard) { nav.navigate("budgetEdit/$it") }
+                BudgetPage(vm, dashboard, openEntry, { nav.navigate("accounts") }) { nav.navigate("budgetEdit/$it") }
             }
             composable("insights") { InsightsPage(vm, dashboard) }
             composable("calendar") { CalendarPage(vm, openEntry) }
@@ -152,7 +152,7 @@ private fun Home(vm: FinanceViewModel, dashboard: Dashboard?, grant: () -> Unit,
                 var info by remember { mutableStateOf(false) }
                 IconAction("?", "About today’s allowance") { info = true }
                 if (info) AlertDialog(onDismissRequest = { info = false }, title = { Text("Today’s allowance") },
-                    text = { Text("Aftermath adds today’s credits to the budget at the start of today, divides it by the days left, then subtracts today’s debits. The dots show the portion of today’s allocation still available.") },
+                    text = { Text("Aftermath takes the budget left after reserving for unpaid planned bills, divides it across the remaining days, and subtracts today’s everyday spending. The dots show how much of today’s allowance is still available.") },
                     confirmButton = { TextButton(onClick = { info = false }) { Text("Close") } })
             }
             AllowanceGauge(amount)
@@ -179,6 +179,7 @@ private fun Home(vm: FinanceViewModel, dashboard: Dashboard?, grant: () -> Unit,
                 else -> {
                     Metric("Remaining", Money.display(amount.remaining),
                         "Configured monthly budget plus included credits, less included debits.")
+                    if (amount.bills.reserved.signum() > 0) Metric("Reserved for bills", Money.display(amount.bills.reserved))
                     Metric("Debits", Money.display(amount.debits)); Metric("Credits", Money.display(amount.credits))
                 }
             }

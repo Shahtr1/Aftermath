@@ -81,7 +81,7 @@ internal fun AllowanceGauge(allowance: Allowance?) {
                         autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 43.sp)
                     )
                     allowance?.let {
-                        Text("${Money.display(it.todayDebits)} spent today", color = Muted,
+                        Text("${Money.display(it.everydayDebitsToday)} spent today", color = Muted,
                             style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                     }
                 }

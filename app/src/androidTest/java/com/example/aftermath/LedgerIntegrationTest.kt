@@ -68,6 +68,143 @@ class LedgerIntegrationTest {
         }
     }
 
+    @Test fun matchedSmsUpdatesAnActiveBudgetAndNextMonthReservesTheBillAgain() = runBlocking {
+        val sample = BankSms(9, "ICICIB", "Rs. 12,000.00 successfully debited from ICICI Bank A/c XX1234 " +
+            "towards Example Rent via UPI on 10-Apr-26. UPI Ref 000000000009",
+            moving.millis())
+        val key = (IciciParser().parse(sample) as ParseResult.Payment).value.description
+        assertEquals("Example Rent", key)
+        sms.ingest(message(1, "1234", "10", "credited", "000000000001"))
+        val account = ledger.dao.observeAccounts().first().single().id
+        ledger.selectAccount(account)
+        ledger.updateBudget(YearMonth.from(ledger.today()), 3_000_000, recurring = true)
+        ledger.savePlannedBill(null, account, "Rent", 1_200_000, key)
+        ledger.savePlannedBill(null, account, "Other bills", 300_000, null)
+        withTimeout(5_000) {
+            val reservedSeen = CompletableDeferred<Dashboard>()
+            val updated = async {
+                ledger.observeDashboard().onEach {
+                    if (it.allowance?.bills?.reserved == 1_500_000.toBigInteger()) reservedSeen.complete(it)
+                }.first { it.allowance?.bills?.reserved == 300_000.toBigInteger() }
+            }
+            val before = requireNotNull(reservedSeen.await().allowance)
+            assertEquals(IngestOutcome.IMPORTED, sms.ingest(sample))
+            val after = updated.await()
+            val allowance = requireNotNull(after.allowance)
+            assertEquals(before.availableToday, allowance.availableToday)
+            assertEquals(before.remaining - 1_200_000.toBigInteger(), allowance.remaining)
+            assertNotNull(after.plannedBills.single { it.bill.name == "Rent" }.automaticPaymentId)
+        }
+        moving.time = Instant.parse("2026-05-01T10:00:00Z")
+        val next = ledger.dashboard()
+        assertEquals(1_500_000.toBigInteger(), next.allowance?.bills?.reserved)
+        assertTrue(next.plannedBills.all { it.paid.signum() == 0 })
+    }
+
+    @Test fun ambiguousMatchesNeedManualLinksAndPartialPaymentsRespectLedgerEdits() = runBlocking {
+        ledger.saveAccount(null, "Spending")
+        val account = ledger.dao.observeAccounts().first().single().id
+        ledger.selectAccount(account)
+        val today = ledger.today()
+        ledger.updateBudget(YearMonth.from(today), 100_000, recurring = false)
+        val bill = ledger.savePlannedBill(null, account, "Utilities", 12_000, "Example utility")
+        suspend fun debit(amount: Long, description: String) {
+            ledger.saveEntry(EntryDraft(account, amount, Direction.DEBIT, today, description, null))
+        }
+        debit(12_000, "example utility")
+        debit(12_000, "EXAMPLE   UTILITY")
+        debit(5_000, "Part payment")
+        debit(9_000, "Remainder")
+        val entries = ledger.search(EntryFilter()).first().associateBy { it.description }
+        val partial = entries.getValue("Part payment").id
+        val remainder = entries.getValue("Remainder").id
+        assertEquals(12_000.toBigInteger(), ledger.dashboard().allowance?.bills?.reserved)
+        ledger.assignPlannedBill(partial, bill)
+        assertEquals(7_000.toBigInteger(), ledger.dashboard().allowance?.bills?.reserved)
+        ledger.assignPlannedBill(remainder, bill)
+        val paid = requireNotNull(ledger.dashboard().allowance)
+        assertEquals(62_000.toBigInteger(), paid.remaining)
+        assertEquals(26_000.toBigInteger(), paid.everydayDebitsToday)
+        assertEquals(0.toBigInteger(), paid.bills.reserved)
+
+        ledger.setIncluded(setOf(remainder), false)
+        assertEquals(7_000.toBigInteger(), ledger.dashboard().allowance?.bills?.reserved)
+        ledger.setIncluded(setOf(remainder), true)
+        ledger.setDeleted(setOf(partial), true)
+        assertEquals(3_000.toBigInteger(), ledger.dashboard().allowance?.bills?.reserved)
+        ledger.setDeleted(setOf(partial), false)
+        ledger.assignPlannedBill(partial, null)
+        assertEquals(3_000.toBigInteger(), ledger.dashboard().allowance?.bills?.reserved)
+        ledger.savePlannedBill(bill, account, "Utilities", 9_000, null)
+        assertEquals(0.toBigInteger(), ledger.dashboard().allowance?.bills?.reserved)
+        ledger.removePlannedBill(bill)
+        assertTrue(ledger.dashboard().plannedBills.isEmpty())
+        assertEquals(62_000.toBigInteger(), ledger.dashboard().allowance?.remaining)
+    }
+
+    @Test fun reservationsAreScopedToTheSpendingAccountAndAChargeCanPayOnlyOneBill() = runBlocking {
+        ledger.saveAccount(null, "Spending")
+        ledger.saveAccount(null, "Other")
+        val (spending, other) = ledger.dao.observeAccounts().first().map { it.id }
+        val today = ledger.today()
+        ledger.selectAccount(spending)
+        ledger.updateBudget(YearMonth.from(today), 100_000, recurring = false)
+        val firstBill = ledger.savePlannedBill(null, spending, "First bill", 15_000, "Shared merchant")
+        val secondBill = ledger.savePlannedBill(null, spending, "Second bill", 15_000, "Shared merchant")
+        ledger.saveEntry(EntryDraft(spending, 15_000, Direction.DEBIT, today, "Shared merchant", null))
+        ledger.saveEntry(EntryDraft(spending, 15_000, Direction.CREDIT, today, "Refund", null))
+        ledger.saveEntry(EntryDraft(other, 15_000, Direction.DEBIT, today, "Shared merchant", null))
+        val debit = ledger.search(EntryFilter(account = spending, direction = Direction.DEBIT)).first().single()
+        val credit = ledger.search(EntryFilter(account = spending, direction = Direction.CREDIT)).first().single()
+
+        assertEquals(30_000.toBigInteger(), ledger.dashboard().allowance?.bills?.reserved)
+        assertTrue(runCatching { ledger.assignPlannedBill(credit.id, firstBill) }.isFailure)
+        ledger.assignPlannedBill(debit.id, firstBill, onlyUnassigned = true)
+        assertTrue(runCatching { ledger.assignPlannedBill(debit.id, secondBill, onlyUnassigned = true) }.isFailure)
+        assertEquals(setOf(debit.id), ledger.dashboard().plannedBills.single { it.bill.id == firstBill }.manualPaymentIds)
+        ledger.assignPlannedBill(debit.id, secondBill)
+        val bills = ledger.dashboard().plannedBills.associateBy { it.bill.id }
+        assertEquals(0.toBigInteger(), bills.getValue(firstBill).paid)
+        assertEquals(15_000.toBigInteger(), bills.getValue(secondBill).paid)
+        assertEquals(15_000.toBigInteger(), ledger.dashboard().allowance?.bills?.reserved)
+
+        ledger.selectAccount(other)
+        assertTrue(ledger.dashboard().plannedBills.isEmpty())
+        assertEquals(85_000.toBigInteger(), ledger.dashboard().allowance?.remaining)
+        assertTrue(runCatching { ledger.assignPlannedBill(debit.id, secondBill) }.isFailure)
+        ledger.selectAccount(spending)
+        assertEquals(15_000.toBigInteger(), ledger.dashboard().allowance?.bills?.reserved)
+    }
+
+    @Test fun creatingABillFromARecordedDebitLinksItOnceAndRejectsIneligiblePayments() = runBlocking {
+        ledger.saveAccount(null, "Spending")
+        val account = ledger.dao.observeAccounts().first().single().id
+        ledger.selectAccount(account)
+        val today = ledger.today()
+        ledger.updateBudget(YearMonth.from(today), 100_000, recurring = false)
+        ledger.saveEntry(EntryDraft(account, 15_000, Direction.DEBIT, today.minusMonths(1), "Previous rent", null))
+        ledger.saveEntry(EntryDraft(account, 15_000, Direction.DEBIT, today, "Current rent", null))
+        val entries = ledger.search(EntryFilter()).first().associateBy { it.description }
+        val previous = entries.getValue("Previous rent").id
+        val current = entries.getValue("Current rent").id
+        assertTrue(runCatching { ledger.savePlannedBill(null, account, "Rent", 15_000, null, previous) }.isFailure)
+        assertTrue(ledger.dashboard().plannedBills.isEmpty())
+
+        val billId = ledger.savePlannedBill(null, account, "Rent", 15_000, null, current)
+        val billStatus = ledger.dashboard().plannedBills.single()
+        assertEquals(billId, billStatus.bill.id)
+        assertEquals(setOf(current), billStatus.manualPaymentIds)
+        assertEquals(0.toBigInteger(), billStatus.reserved)
+        assertTrue(runCatching { ledger.savePlannedBill(null, account, "Duplicate", 15_000, null, current) }.isFailure)
+        assertEquals(billId, ledger.dashboard().plannedBills.single().bill.id)
+
+        ledger.removePlannedBill(billId)
+        val auto = ledger.savePlannedBill(null, account, "Exact rule", 15_000, "Current rent")
+        assertEquals(current, ledger.dashboard().plannedBills.single().automaticPaymentId)
+        assertTrue(runCatching { ledger.savePlannedBill(null, account, "Another bill", 15_000, null, current) }.isFailure)
+        assertEquals(auto, ledger.dashboard().plannedBills.single().bill.id)
+    }
+
     @Test fun concurrentHistoricalAndLiveIngestionAndDeletionAreIdempotent() = runBlocking {
         val debit = message(1, "1234", "500", "debited", "000000000001")
         val outcomes = List(8) { index -> async { sms.ingest(debit.copy(providerId = if (index == 0) null else 1)) } }.awaitAll()

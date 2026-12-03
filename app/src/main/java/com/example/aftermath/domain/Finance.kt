@@ -56,8 +56,13 @@ data class Allowance(
     val debits: BigInteger,
     val credits: BigInteger,
     val todayDebits: BigInteger,
-    val daysLeft: Int
-)
+    val daysLeft: Int,
+    val bills: BillBudget = BillBudget(),
+    val everydayDebitsToday: BigInteger = todayDebits
+) {
+    val everydayRemaining = remaining - bills.reserved
+    val everydayDebits = debits - bills.covered
+}
 
 enum class DailyAllowanceWarning { LOW, EXHAUSTED }
 
@@ -67,13 +72,14 @@ data class DailyAllowanceIndicator(val filledDots: Int, val warning: DailyAllowa
     }
 }
 
-enum class BudgetPace { ON_TRACK, CAUTION, EXHAUSTED, OVERSPENDING }
+enum class BudgetPace { ON_TRACK, CAUTION, BILLS_UNFUNDED, EXHAUSTED, OVERSPENDING }
 
 data class BudgetHealth(
     val pace: BudgetPace,
     val elapsedPercent: Int,
-    val consumedPercent: BigInteger,
-    val marker: Int
+    val consumedPercent: BigInteger?,
+    val marker: Int,
+    val usesPlannedBills: Boolean = false
 )
 
 object BudgetEngine {
@@ -90,30 +96,35 @@ object BudgetEngine {
     fun health(budget: Long?, allowance: Allowance?, today: LocalDate): BudgetHealth? {
         if (budget == null || budget <= 0 || allowance == null) return null
         val starting = budget.toBigInteger()
-        val used = (starting - allowance.remaining).max(BigInteger.ZERO)
+        val everydayBudget = (starting - allowance.bills.planned).max(BigInteger.ZERO)
+        val used = (allowance.everydayDebits - allowance.credits).max(BigInteger.ZERO)
         val days = today.lengthOfMonth().toBigInteger()
         val elapsed = today.dayOfMonth.toBigInteger()
-        val planned = starting * elapsed
+        val planned = everydayBudget * elapsed
         val actual = used * days
-        val full = starting * days
+        val full = everydayBudget * days
+        val usesPlannedBills = allowance.bills.planned.signum() > 0
         val pace = when {
             allowance.remaining.signum() < 0 -> BudgetPace.OVERSPENDING
             allowance.remaining.signum() == 0 -> BudgetPace.EXHAUSTED
+            usesPlannedBills && allowance.everydayRemaining.signum() < 0 -> BudgetPace.BILLS_UNFUNDED
             actual <= planned -> BudgetPace.ON_TRACK
             else -> BudgetPace.CAUTION
         }
         val marker = when (pace) {
-            BudgetPace.ON_TRACK -> (actual * 40.toBigInteger() / planned).toInt()
-            BudgetPace.CAUTION -> 40 + ((actual - planned) * 30.toBigInteger() / (full - planned)).toInt()
+            BudgetPace.ON_TRACK -> if (planned.signum() == 0) 0 else (actual * 40.toBigInteger() / planned).toInt()
+            BudgetPace.CAUTION -> if (full == planned) 69 else
+                40 + ((actual - planned) * 30.toBigInteger() / (full - planned)).min(29.toBigInteger()).toInt()
+            BudgetPace.BILLS_UNFUNDED -> 69
             BudgetPace.EXHAUSTED -> 70
-            BudgetPace.OVERSPENDING -> 70 + ((actual - full) * 30.toBigInteger() / full).min(30.toBigInteger()).toInt()
+            BudgetPace.OVERSPENDING -> 70 + ((-allowance.remaining) * 30.toBigInteger() / starting).min(30.toBigInteger()).toInt()
         }
         return BudgetHealth(pace, today.dayOfMonth * 100 / today.lengthOfMonth(),
-            used * 100.toBigInteger() / starting, marker)
+            everydayBudget.takeIf { it.signum() > 0 }?.let { used * 100.toBigInteger() / it }, marker, usesPlannedBills)
     }
 
     fun calculate(
-        budget: Long, nextRecurring: Long?, today: LocalDate, days: Iterable<DailyTotals>
+        budget: Long, nextRecurring: Long?, today: LocalDate, days: Iterable<DailyTotals>, bills: BillBudget = BillBudget()
     ): Allowance {
         require(budget >= 0 && (nextRecurring == null || nextRecurring >= 0))
         val month = YearMonth.from(today)
@@ -129,14 +140,16 @@ object BudgetEngine {
             if (day.day == today) todayDebits += day.debits
         }
         val remaining = budget.toBigInteger() + credits - debits
-        val allocated = floorDivide(remaining + todayDebits, daysLeft)
-        val todayRemaining = allocated - todayDebits
+        val everydayRemaining = remaining - bills.reserved
+        val everydayDebitsToday = todayDebits - (bills.coveredByDay[today] ?: BigInteger.ZERO)
+        val allocated = floorDivide(everydayRemaining + everydayDebitsToday, daysLeft)
+        val todayRemaining = allocated - everydayDebitsToday
         val tomorrow = if (daysLeft == 1) {
-            nextRecurring?.let { floorDivide(it.toBigInteger(), month.plusMonths(1).lengthOfMonth()) }
-        } else floorDivide(remaining, daysLeft - 1)
+            nextRecurring?.let { floorDivide(it.toBigInteger() - bills.planned, month.plusMonths(1).lengthOfMonth()) }
+        } else floorDivide(everydayRemaining, daysLeft - 1)
         return Allowance(
-            remaining, allocated, todayRemaining, remaining.min(todayRemaining).max(BigInteger.ZERO),
-            tomorrow?.max(BigInteger.ZERO), tomorrow, debits, credits, todayDebits, daysLeft
+            remaining, allocated, todayRemaining, everydayRemaining.min(todayRemaining).max(BigInteger.ZERO),
+            tomorrow?.max(BigInteger.ZERO), tomorrow, debits, credits, todayDebits, daysLeft, bills, everydayDebitsToday
         )
     }
 

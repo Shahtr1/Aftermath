@@ -7,6 +7,7 @@ import com.example.aftermath.AftermathApp
 import com.example.aftermath.core.Preferences
 import com.example.aftermath.data.Ledger
 import com.example.aftermath.data.backup.AutomaticBackups
+import com.example.aftermath.data.backup.BackupPasswordUnavailable
 import com.example.aftermath.data.sms.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -66,7 +67,8 @@ class FinanceViewModel @Inject constructor(
                 throw cancelled
             } catch (error: Exception) {
                 this@FinanceViewModel.error.value =
-                    if (error is IllegalStateException && error.message == "This transaction changed. Reopen it before editing.")
+                    if (error is BackupPasswordUnavailable ||
+                        (error is IllegalStateException && error.message == "This transaction changed. Reopen it before editing."))
                         error.message
                     else "Couldn’t complete the action. Check the inputs and try again."
             } finally { busy.value = false }

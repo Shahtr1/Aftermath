@@ -165,6 +165,7 @@ fun EntryDetails(vm: FinanceViewModel, id: Long, edit: () -> Unit, delete: () ->
             if (row.deletedAt == null) TextButton(onClick = {
                 vm.action { vm.ledger.setIncluded(setOf(id), !row.included) }
             }) { Text(if (row.included) "Exclude from budget" else "Include in budget") }
+            PlannedBillAssignment(vm, row)
         }
         Section(vm, "entry.metadata", "Transaction details") {
             Metric("Source", if (row.smsId == null) "Manual" else "SMS")

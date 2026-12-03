@@ -6,8 +6,10 @@ import kotlinx.coroutines.flow.Flow
 
 @Database(
     entities = [Account::class, SmsRecord::class, Entry::class, EntryRevision::class, Review::class,
-        Tombstone::class, BudgetPeriod::class, BudgetRevision::class, Configuration::class, SyncState::class],
-    version = 1,
+        Tombstone::class, BudgetPeriod::class, BudgetRevision::class, Configuration::class, SyncState::class,
+        PlannedBill::class, PlannedBillPayment::class],
+    version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
     exportSchema = true
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -79,6 +81,19 @@ interface LedgerDao {
     @Query("SELECT * FROM periods WHERE month = :month") suspend fun period(month: String): BudgetPeriod?
     @Query("SELECT * FROM periods ORDER BY month DESC") fun periods(): Flow<List<BudgetPeriod>>
     @Upsert suspend fun putPeriod(period: BudgetPeriod)
+    @Query("SELECT * FROM planned_bills WHERE accountId = :account ORDER BY name COLLATE NOCASE, id")
+    suspend fun plannedBills(account: Long): List<PlannedBill>
+    @Query("SELECT * FROM planned_bills WHERE id = :id") suspend fun plannedBill(id: Long): PlannedBill?
+    @Insert suspend fun insertPlannedBill(bill: PlannedBill): Long
+    @Update suspend fun updatePlannedBill(bill: PlannedBill)
+    @Delete suspend fun deletePlannedBill(bill: PlannedBill)
+    @Query("""
+        SELECT p.* FROM planned_bill_payments p JOIN entries e ON e.id = p.entryId
+        WHERE e.accountId = :account AND e.day BETWEEN :first AND :last
+    """)
+    suspend fun plannedBillPayments(account: Long, first: Long, last: Long): List<PlannedBillPayment>
+    @Upsert suspend fun linkPlannedBillPayment(payment: PlannedBillPayment)
+    @Query("DELETE FROM planned_bill_payments WHERE entryId = :entry") suspend fun unlinkPlannedBillPayment(entry: Long)
     @Insert suspend fun budgetRevision(revision: BudgetRevision)
     @Query("SELECT * FROM budget_revisions ORDER BY id DESC") fun budgetRevisions(): Flow<List<BudgetRevision>>
     @Query("SELECT * FROM configuration WHERE id = 1") suspend fun configuration(): Configuration?

@@ -93,6 +93,29 @@ data class Tombstone(@PrimaryKey val fingerprint: String)
 )
 data class BudgetPeriod(@PrimaryKey val month: String, val accountId: Long, val amount: Long)
 
+@Entity(
+    tableName = "planned_bills",
+    foreignKeys = [ForeignKey(entity = Account::class, parentColumns = ["id"], childColumns = ["accountId"])],
+    indices = [Index("accountId")]
+)
+data class PlannedBill(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val accountId: Long,
+    val name: String,
+    val amount: Long,
+    val matchDescription: String? = null
+)
+
+@Entity(
+    tableName = "planned_bill_payments",
+    foreignKeys = [
+        ForeignKey(entity = PlannedBill::class, parentColumns = ["id"], childColumns = ["billId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = Entry::class, parentColumns = ["id"], childColumns = ["entryId"], onDelete = ForeignKey.CASCADE)
+    ],
+    indices = [Index("billId")]
+)
+data class PlannedBillPayment(@PrimaryKey val entryId: Long, val billId: Long)
+
 @Entity(tableName = "budget_revisions", indices = [Index("month")])
 data class BudgetRevision(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

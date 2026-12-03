@@ -25,6 +25,16 @@ class InsightsTest {
         assertEquals(LocalDate.parse("2026-03-30"), recurring.lastObserved)
     }
 
+    @Test fun repeatedBankSupportFootersDoNotBecomeBillSuggestions() {
+        val observations = (1..3).flatMap { month ->
+            val day = LocalDate.of(2026, month, 10).toEpochDay()
+            listOf(ObservedCharge("dispute call 1800123456 or SMS BLOCK 001", day, 20_000),
+                ObservedCharge("Call 1800123456 for support", day, 30_000),
+                ObservedCharge("Example Internet", day, 50_000))
+        }
+        assertEquals(listOf("Example Internet"), Insights.recurringCharges(observations).map { it.description })
+    }
+
     @Test fun overviewUsesCompletedMonthsAndRecurringBudget() {
         val observations = (1..6).flatMap { month ->
             val dates = listOf(1, 5, 9, 14, 18, 22, java.time.YearMonth.of(2026, month).lengthOfMonth())

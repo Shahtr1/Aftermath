@@ -7,6 +7,9 @@ import android.provider.DocumentsContract
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -14,6 +17,7 @@ import com.example.aftermath.domain.FinancialClock
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
+import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.time.LocalDate
 import java.util.UUID
@@ -45,7 +49,8 @@ data class AutomaticBackupStatus(
     val cadence: BackupCadence? = null,
     val due: LocalDate? = null,
     val lastBackup: LocalDate? = null,
-    val problem: String? = null
+    val problem: String? = null,
+    val hasPassword: Boolean = false
 )
 
 // This store is device-local. The portable archive never includes URI grants or the wrapped password.
@@ -53,18 +58,26 @@ private val Context.backupSchedule by preferencesDataStore("automatic_backup")
 private val folderKey = stringPreferencesKey("folder")
 private val cadenceKey = stringPreferencesKey("cadence")
 private val secretKey = stringPreferencesKey("secret")
+private val secretScopeKey = stringPreferencesKey("secret_scope")
 private val dueKey = stringPreferencesKey("due")
 private val completedKey = stringPreferencesKey("completed")
 private val problemKey = stringPreferencesKey("problem")
 private const val grantFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+private const val devicePasswordScope = "aftermath-backup-password-v2"
+
+internal class BackupPasswordUnavailable(cause: Throwable? = null) :
+    IllegalStateException("Set the backup password again in Backup and recovery.", cause)
 
 @Singleton
-class AutomaticBackups @Inject constructor(
-    @ApplicationContext private val context: Context,
+class AutomaticBackups internal constructor(
+    context: Context,
     private val archive: BackupFiles,
-    private val clock: FinancialClock
+    private val clock: FinancialClock,
+    private val store: DataStore<Preferences>
 ) {
-    private val store = context.backupSchedule
+    @Inject constructor(@ApplicationContext context: Context, archive: BackupFiles, clock: FinancialClock) :
+        this(context, archive, clock, context.backupSchedule)
+
     private val resolver = context.contentResolver
     private val gate = Mutex()
 
@@ -73,24 +86,53 @@ class AutomaticBackups @Inject constructor(
             settings[cadenceKey]?.let(BackupCadence::valueOf),
             settings[dueKey]?.let(LocalDate::parse),
             settings[completedKey]?.let(LocalDate::parse),
-            settings[problemKey]
+            settings[problemKey],
+            settings[secretKey] != null && settings.passwordScope() != null
         )
     }
 
-    suspend fun configure(folder: Uri, cadence: BackupCadence, password: CharArray) {
+    suspend fun setPassword(password: CharArray) {
         try {
             withContext(Dispatchers.IO) {
                 gate.withLock {
-                    require(password.size in 12..200 && DocumentsContract.isTreeUri(folder))
+                    require(password.size in 12..200)
+                    val wrapped = AutomaticBackupSecret.seal(devicePasswordScope, password)
+                    store.edit {
+                        it[secretKey] = wrapped
+                        it[secretScopeKey] = devicePasswordScope
+                        it.remove(problemKey)
+                    }
+                }
+            }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    suspend fun exportWithSavedPassword(uri: Uri) = withSavedPassword { archive.export(uri, it) }
+
+    suspend fun restoreWithSavedPassword(uri: Uri) = withSavedPassword { archive.restore(uri, it) }
+
+    suspend fun configure(folder: Uri, cadence: BackupCadence, password: CharArray? = null) {
+        try {
+            withContext(Dispatchers.IO) {
+                gate.withLock {
+                    require(DocumentsContract.isTreeUri(folder) && (password == null || password.size in 12..200))
                     val address = folder.toString()
-                    val former = store.data.first()[folderKey]
-                    val wrapped = AutomaticBackupSecret.seal(address, password)
+                    val settings = store.data.first()
+                    val former = settings[folderKey]
+                    val wrapped = password?.let { AutomaticBackupSecret.seal(devicePasswordScope, it) }
+                    if (wrapped == null) openPassword(settings).fill('\u0000')
                     resolver.takePersistableUriPermission(folder, grantFlags)
                     try {
                         store.edit {
+                            if (wrapped == null) it.retainPasswordScope()
+                            else {
+                                it[secretKey] = wrapped
+                                it[secretScopeKey] = devicePasswordScope
+                            }
                             it[folderKey] = address
                             it[cadenceKey] = cadence.name
-                            it[secretKey] = wrapped
                             it[dueKey] = cadence.after(clock.today()).toString()
                             it.remove(problemKey)
                         }
@@ -102,7 +144,7 @@ class AutomaticBackups @Inject constructor(
                 }
             }
         } finally {
-            password.fill('\u0000')
+            password?.fill('\u0000')
         }
     }
 
@@ -111,8 +153,8 @@ class AutomaticBackups @Inject constructor(
             val address = store.data.first()[folderKey]
             store.edit {
                 if (cadence == null) {
+                    it.retainPasswordScope()
                     it.remove(folderKey)
-                    it.remove(secretKey)
                     it.remove(cadenceKey)
                     it.remove(dueKey)
                     it.remove(problemKey)
@@ -136,7 +178,7 @@ class AutomaticBackups @Inject constructor(
                 val address = requireNotNull(settings[folderKey])
                 val folder = Uri.parse(address)
                 val parent = DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder))
-                val password = AutomaticBackupSecret.open(address, requireNotNull(settings[secretKey]))
+                val password = openPassword(settings)
                 try {
                     val fileName = "aftermath-$today-${UUID.randomUUID().toString().take(8)}.afbackup"
                     val file = requireNotNull(DocumentsContract.createDocument(resolver, parent, "application/octet-stream", fileName))
@@ -157,15 +199,49 @@ class AutomaticBackups @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                val message = if (failure is SecurityException) "Select the backup folder again to restore access."
-                    else "Automatic backup failed. Check the backup folder and free space."
+                val message = when (failure) {
+                    is BackupPasswordUnavailable -> requireNotNull(failure.message)
+                    is SecurityException -> "Select the backup folder again to restore access."
+                    else -> "Automatic backup failed. Check the backup folder and free space."
+                }
                 if (settings[problemKey] != message) store.edit { it[problemKey] = message }
             }
         }
     }
 
+    private suspend fun withSavedPassword(action: suspend (CharArray) -> Unit) = withContext(Dispatchers.IO) {
+        val password = openPassword(store.data.first())
+        try {
+            action(password)
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    private fun openPassword(settings: Preferences): CharArray {
+        val wrapped = settings[secretKey] ?: throw BackupPasswordUnavailable()
+        val scope = settings.passwordScope() ?: throw BackupPasswordUnavailable()
+        return try {
+            AutomaticBackupSecret.open(scope, wrapped)
+        } catch (failure: GeneralSecurityException) {
+            throw BackupPasswordUnavailable(failure)
+        } catch (failure: IllegalArgumentException) {
+            throw BackupPasswordUnavailable(failure)
+        } catch (failure: IllegalStateException) {
+            throw BackupPasswordUnavailable(failure)
+        }
+    }
+
     private fun release(address: String) {
         runCatching { resolver.releasePersistableUriPermission(Uri.parse(address), grantFlags) }
+    }
+}
+
+private fun Preferences.passwordScope(): String? = this[secretScopeKey] ?: this[folderKey]
+
+private fun MutablePreferences.retainPasswordScope() {
+    if (this[secretKey] != null && this[secretScopeKey] == null) {
+        this[folderKey]?.let { this[secretScopeKey] = it }
     }
 }
 

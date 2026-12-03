@@ -19,6 +19,7 @@ import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.background
 import androidx.glance.currentState
@@ -58,7 +59,6 @@ import com.example.aftermath.ui.theme.SpendingHeatColors
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle as DateTextStyle
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -112,7 +112,8 @@ private fun Ledger.observeHeatMap(month: YearMonth, today: LocalDate) =
 private fun CalendarContent(heatMap: SpendingHeatMap, today: LocalDate) {
     val month = heatMap.month
     val size = LocalSize.current
-    val monthName = month.month.getDisplayName(DateTextStyle.FULL, Locale.getDefault())
+    val locale = LocalContext.current.resources.configuration.locales[0]
+    val monthName = month.month.getDisplayName(DateTextStyle.FULL, locale)
     val title = "$monthName ${month.year}"
     val currentMonth = YearMonth.from(today)
     val highlightedDay = today.dayOfMonth.takeIf { month == currentMonth }
