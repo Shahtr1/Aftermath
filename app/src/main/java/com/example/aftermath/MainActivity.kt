@@ -1,0 +1,102 @@
+package com.example.aftermath
+
+import android.Manifest
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.aftermath.feature.FinanceViewModel
+import com.example.aftermath.ui.FinanceNavigation
+import com.example.aftermath.ui.theme.AftermathTheme
+import dagger.hilt.android.AndroidEntryPoint
+
+@AndroidEntryPoint
+class MainActivity : FragmentActivity() {
+    private val model: FinanceViewModel by viewModels()
+    private var unlocked by mutableStateOf(false)
+    private var stoppedAt = 0L
+    private var lockTimeoutMillis = 30_000L
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            AftermathTheme {
+                val prefs by model.prefs.collectAsStateWithLifecycle()
+                val settings by model.preferences.values.collectAsStateWithLifecycle(initialValue = null)
+                val secure = prefs[booleanPreferencesKey("screenshots")] ?: false
+                SideEffect {
+                    lockTimeoutMillis = (prefs[androidx.datastore.preferences.core.stringPreferencesKey("lock.delay")]
+                        ?.toLongOrNull() ?: 30L) * 1_000
+                    if (secure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+                    model.sync()
+                }
+                val notification = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+                Surface(Modifier.fillMaxSize()) {
+                    when {
+                        settings == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        settings?.get(booleanPreferencesKey("lock")) == true && !unlocked -> {
+                            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+                                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Aftermath is locked")
+                                val error by model.error.collectAsStateWithLifecycle()
+                                error?.let { Text(it) }
+                                Button(onClick = { authenticate { unlocked = true } }) { Text("Unlock") }
+                            }
+                        }
+                        else -> FinanceNavigation(model, {
+                            request.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
+                        }, { if (android.os.Build.VERSION.SDK_INT >= 33) notification.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                            { done -> authenticate(done) })
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (stoppedAt != 0L && android.os.SystemClock.elapsedRealtime() - stoppedAt >= lockTimeoutMillis) unlocked = false
+        model.sync()
+    }
+
+    override fun onStop() {
+        stoppedAt = android.os.SystemClock.elapsedRealtime()
+        super.onStop()
+    }
+
+    private fun authenticate(onSuccess: () -> Unit) {
+        val authenticators = androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        if (androidx.biometric.BiometricManager.from(this).canAuthenticate(authenticators) !=
+            androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS) {
+            model.error.value = "Set up a device screen lock or supported biometrics first."
+            return
+        }
+        val callback = object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) {
+                unlocked = true
+                onSuccess()
+            }
+        }
+        androidx.biometric.BiometricPrompt(this, mainExecutor, callback).authenticate(
+            androidx.biometric.BiometricPrompt.PromptInfo.Builder().setTitle("Unlock Aftermath")
+                .setAllowedAuthenticators(authenticators).build()
+        )
+    }
+}

@@ -1,0 +1,39 @@
+package com.example.aftermath.ui.theme
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+
+val Ink = Color(0xFF101010)
+val Surface = Color(0xFF1A1A1A)
+val Muted = Color(0xFFA5A5A5)
+val Signal = Color(0xFFFF6767)
+val Line = Color(0xFF303030)
+
+private val colors = darkColorScheme(
+    primary = Color(0xFFF2F2F2), onPrimary = Ink, background = Ink, surface = Surface,
+    onBackground = Color(0xFFF2F2F2), onSurface = Color(0xFFF2F2F2), onSurfaceVariant = Muted,
+    surfaceVariant = Color(0xFF242424), outline = Line, error = Signal, onError = Ink,
+    secondaryContainer = Color(0xFF2A2A2A), onSecondaryContainer = Color.White
+)
+
+@Composable
+fun AftermathTheme(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = colors,
+        typography = Typography(
+            displayLarge = TextStyle(fontSize = 51.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+            titleLarge = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.SemiBold),
+            titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium),
+            bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 23.sp),
+            bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+            labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = .35.sp)
+        ),
+        content = content
+    )
+}

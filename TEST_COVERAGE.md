@@ -1,0 +1,38 @@
+# Aftermath verification matrix
+
+The December 3, 2026 local verification run passed 41 JVM tests and 9 instrumented tests on the A063 running Android 15, including the starter smoke tests. The debug APK assembled and lint reported 0 errors and 9 warnings.
+
+## Physical-device observations
+
+- Both SMS permissions were granted in Android's runtime dialog. Aftermath scanned 3,291 messages automatically. The device-local diagnostic exposed redacted templates only. Parser version 2 recognizes the observed ICICI debit-to-recipient UPI and IMPS formats and retries earlier open reviews.
+- The ledger contained 1,259 active SMS transactions and 89 open reviews after the parser update. The same counts were observed after a force-stop, reopening, and a full reconciliation. The completed rescan reported 3,291 scanned messages, 1,348 previously processed messages, and zero new imports.
+- One manual full reconciliation was observed complete within 7.8 seconds of the request, including accessibility UI probe time. This is a single observation on the available inbox, not a large-dataset benchmark.
+- The Aftermath widget was pinned through the Nothing launcher. All five tap-navigation pages rendered with amounts masked, and the instance was left on the daily allowance page.
+
+
+| Requirement | Automated evidence |
+|---|---|
+| Exact paise, monthly and daily arithmetic, time zone and ordering invariants | `FinanceTest` covers rounding, leap and year transitions, huge balances, credit allocation, deficits, examples and fixed-seed random inputs |
+| ICICI parsing | `ParserTest.syntheticIciciMessagesHaveExactAmountsOrAreQuarantined` runs parameterized synthetic fixtures. `ParserMetadataTest.distinctBalanceReferenceAndExplicitTimeArePreserved` checks exact metadata |
+| Historical and live conflicts, original preservation and deletion | `LedgerIntegrationTest.concurrentHistoricalAndLiveIngestionAndDeletionAreIdempotent` uses an in-memory Room ledger |
+| Duplicate notices after corrections and permanent deletion | `LedgerIntegrationTest.alternateNotificationCannotBypassCorrectionOrPermanentDeletion` covers changed sender and timestamps |
+| Spending account and monthly recurrence | `LedgerIntegrationTest.correctionsAndMonthRolloverPreserveHistoricalAccountAndOriginalMessage` covers multi-month catch-up, account history, and corrections |
+| Parser upgrade and archived financial alerts | `LedgerIntegrationTest.parserUpgradeRecoversOnlyPreviouslyOpenReviewsAndIsIdempotent` verifies that old open reviews can resolve once and ignored reviews stay ignored. `ParserMetadataTest` covers the sanitized ICICI transfer formats observed on-device and mixed-direction lookalikes. |
+| Review confirmation | `LedgerIntegrationTest.ambiguousAmountsMakeExactlyOneFinancialEffectAfterResolution` exercises the shared ledger |
+| Analytics | `InsightsTest.forecastingRequiresEvidenceAndPreservesActualCredits` checks forecast, exhaustion date and insufficient data. `InsightsTest.recurringDebitsRequireThreeConsecutiveMonthlyOccurrences` checks monthly recurrence and rejects a frequently visited merchant. |
+| Backup encryption and CSV | `BackupTest` checks authenticated round-trip, corruption, wrong password, randomized ciphertext and formula escaping |
+| Backup ledger round trip | `BackupIntegrationTest.archiveRestoresCorrectionsAndDeletionAndInvalidPasswordPreservesLedger` uses Room and isolated DataStore and verifies a wrong password leaves the ledger intact |
+| At-rest ledger | `EncryptedDatabaseTest.fileBackedLedgerReopensAndItsHeaderIsEncrypted` exercises SQLCipher, Keystore, persistence and the encrypted file header |
+| Compose | `NavigationTest.homeShowsAvailableAmountAndSearchFiltersBeginCollapsed` exercises initial routes and filter expansion |
+
+## Outstanding verification
+
+The specification’s full integration and UI matrix is broader than the tests listed above. Remaining gaps include recovery from process death and permission revocation mid-import, delivery of a fresh ICICI message, missed-message recovery, Android background scheduling and notifications, launcher resizing and multi-instance behavior, backup replacement through an interactive document provider, screen-lock behavior, exhaustive transaction/filter/calendar operations, and physical-device benchmarks. A baseline Room schema exists. Migration tests become applicable once an earlier supported schema exists.
+
+## Known implementation gaps
+
+- Historical inbox observations cannot establish complete monthly coverage. The engine offers conditional 3-, 6- and 12-month forecasts and a median-debit budget recommendation. Possible monthly recurring debits use exact amounts, matching descriptions and a consecutive cadence. Broader historical diagnostics remain pending.
+- The widget uses tap navigation across five views and has a global amount privacy setting. Each instance has a selected page and can hide values when global privacy permits. Portable per-widget configuration and cross-launcher verification are pending.
+- Review supports correction, ignore, retry, and deletion. A parser upgrade workflow that presents field-by-field differences for previously accepted entries is pending.
+- The live broadcast depends on an inbox row becoming available. A receiving SMS app that does not persist the broadcast can leave Aftermath without a recoverable inbox record.
+- DataStore and Room commit independently during backup restore. A failed preference write can leave the restored ledger with the previous preferences.

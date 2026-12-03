@@ -1,0 +1,153 @@
+package com.example.aftermath
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.aftermath.core.database.LedgerDatabase
+import com.example.aftermath.core.database.Review
+import com.example.aftermath.core.database.SmsRecord
+import com.example.aftermath.data.*
+import com.example.aftermath.data.sms.*
+import com.example.aftermath.domain.*
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.YearMonth
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class LedgerIntegrationTest {
+    private val moving = object : Clock() {
+        var time = Instant.parse("2026-04-10T10:00:00Z")
+        override fun instant() = time
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+        override fun withZone(zone: ZoneId): Clock = fixed(time, zone)
+    }
+    private lateinit var db: LedgerDatabase
+    private lateinit var ledger: Ledger
+    private lateinit var sms: SmsIngestor
+
+    @Before fun setup() {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), LedgerDatabase::class.java).build()
+        val clock = FinancialClock(moving)
+        ledger = Ledger(db, clock, IciciParser())
+        sms = SmsIngestor(db, IciciParser(), clock)
+    }
+    @After fun close() { db.close() }
+
+    private fun message(id: Long, suffix: String, amount: String, action: String, reference: String) = BankSms(
+        id, "AD-ICICIB", "Rs $amount $action ${if (action == "debited") "from" else "to"} A/c XX$suffix via UPI Ref $reference",
+        moving.millis()
+    )
+
+    @Test fun concurrentHistoricalAndLiveIngestionAndDeletionAreIdempotent() = runBlocking {
+        val debit = message(1, "1234", "500", "debited", "000000000001")
+        val outcomes = List(8) { index -> async { sms.ingest(debit.copy(providerId = if (index == 0) null else 1)) } }.awaitAll()
+        assertEquals(1, outcomes.count { it == IngestOutcome.IMPORTED })
+        val accountId = ledger.dao.observeAccounts().first().single().id
+        ledger.selectAccount(accountId)
+        ledger.updateBudget(YearMonth.of(2026, 4), 3_000_000, true)
+        val id = ledger.search(EntryFilter()).first().single().id
+        assertEquals(2_950_000.toBigInteger(), ledger.dashboard().allowance?.remaining)
+        ledger.setDeleted(setOf(id), true)
+        assertEquals(3_000_000.toBigInteger(), ledger.dashboard().allowance?.remaining)
+        assertEquals(IngestOutcome.DUPLICATE, sms.ingest(debit))
+        ledger.setDeleted(setOf(id), false)
+        assertEquals(2_950_000.toBigInteger(), ledger.dashboard().allowance?.remaining)
+        assertEquals(debit.body, ledger.dao.sms(requireNotNull(ledger.dao.entry(id)?.smsId))?.body)
+        ledger.setDeleted(setOf(id), true)
+        ledger.purge(id)
+        assertEquals(IngestOutcome.DUPLICATE, sms.ingest(debit))
+        assertTrue(ledger.search(EntryFilter(deleted = true)).first().isEmpty())
+    }
+
+    @Test fun correctionsAndMonthRolloverPreserveHistoricalAccountAndOriginalMessage() = runBlocking {
+        val debit = message(1, "1234", "500", "debited", "000000000001")
+        sms.ingest(debit)
+        sms.ingest(message(2, "9876", "300", "credited", "000000000002"))
+        val accounts = ledger.dao.observeAccounts().first()
+        val primary = accounts[0].id
+        ledger.selectAccount(primary)
+        ledger.updateBudget(YearMonth.of(2026, 4), 3_000_000, true)
+        val original = ledger.search(EntryFilter(account = primary)).first().single()
+        ledger.saveEntry(EntryDraft(primary, 7_500, Direction.CREDIT, ledger.today(), "Corrected", "Test"),
+            id = original.id, expectedModified = original.modifiedAt)
+        assertEquals(IngestOutcome.DUPLICATE, sms.ingest(debit))
+        assertEquals(3_007_500.toBigInteger(), ledger.dashboard().allowance?.remaining)
+        assertEquals(1, ledger.dao.revisions(original.id).first().size)
+        assertEquals(debit.body, ledger.dao.sms(requireNotNull(original.smsId))?.body)
+        moving.time = Instant.parse("2026-07-02T10:00:00Z")
+        ledger.dashboard()
+        ledger.selectAccount(accounts[1].id)
+        val july = ledger.dashboard()
+        assertEquals(3_000_000.toBigInteger(), july.allowance?.remaining)
+        assertEquals(listOf("2026-07", "2026-06", "2026-05", "2026-04"), ledger.dao.periods().first().map { it.month })
+        assertEquals(primary, ledger.dao.period("2026-04")?.accountId)
+        assertEquals(accounts[1].id, july.period?.accountId)
+    }
+
+    @Test fun alternateNotificationCannotBypassCorrectionOrPermanentDeletion() = runBlocking {
+        val debit = message(1, "1234", "500", "debited", "000000000001")
+        assertEquals(IngestOutcome.IMPORTED, sms.ingest(debit))
+        val account = ledger.dao.observeAccounts().first().single().id
+        val id = ledger.search(EntryFilter()).first().single().id
+        ledger.saveEntry(EntryDraft(account, 7_500, Direction.CREDIT, ledger.today(), "Corrected", null), id = id)
+        val alternate = debit.copy(providerId = 2, sender = "VM-ICICIB", receivedAt = debit.receivedAt + 1_000)
+        assertEquals(IngestOutcome.REVIEW, sms.ingest(alternate))
+        assertEquals(1, ledger.search(EntryFilter()).first().size)
+        ledger.setDeleted(setOf(id), true)
+        ledger.purge(id)
+        val other = alternate.copy(providerId = 3, receivedAt = debit.receivedAt + 2_000, body = debit.body + ".")
+        assertEquals(IngestOutcome.DUPLICATE, sms.ingest(other))
+        assertTrue(ledger.search(EntryFilter()).first().isEmpty())
+    }
+
+    @Test fun parserUpgradeRecoversOnlyPreviouslyOpenReviewsAndIsIdempotent() = runBlocking {
+        val dao = ledger.dao
+        suspend fun archived(number: Int, body: String, status: String): Long {
+            val id = dao.insertSms(SmsRecord(providerId = number.toLong(), fingerprint = number.toString(16).padStart(64, '0'),
+                sender = "AD-ICICIB", body = body, receivedAt = moving.millis(), sentAt = null))
+            dao.putReview(Review(id, "Old parser", 1, status))
+            return id
+        }
+        val body = "ICICI Bank Acct XX1234 debited for Rs 12.50 on 09-Apr-26; TEST SHOP credited. UPI: 100000000001."
+        val open = archived(1, body, "OPEN")
+        val ignored = archived(2, body.replace("100000000001", "100000000002"), "IGNORED")
+        val uncertain = archived(3, body.replace("UPI: 100000000001.", ""), "OPEN")
+        assertEquals(1L, sms.upgradeOpenReviews())
+        assertEquals(0L, sms.upgradeOpenReviews())
+        assertEquals(body, dao.sms(open)?.body)
+        assertEquals(Direction.DEBIT, dao.entryBySms(open)?.direction)
+        assertEquals(1_250L, dao.entryBySms(open)?.amount)
+        assertEquals("RESOLVED", dao.review(open)?.status)
+        assertNull(dao.entryBySms(ignored))
+        assertEquals("IGNORED", dao.review(ignored)?.status)
+        assertNull(dao.entryBySms(uncertain))
+        assertEquals(2, dao.review(uncertain)?.parserVersion)
+    }
+
+    @Test fun ambiguousAmountsMakeExactlyOneFinancialEffectAfterResolution() = runBlocking {
+        val ambiguous = BankSms(1, "ICICIB", "Rs 100 debited by INR 200 from A/c XX1234", moving.millis())
+        assertEquals(IngestOutcome.REVIEW, sms.ingest(ambiguous))
+        assertTrue(ledger.search(EntryFilter()).first().isEmpty())
+        ledger.saveAccount(null, "Synthetic account")
+        val account = ledger.dao.observeAccounts().first().single()
+        ledger.selectAccount(account.id)
+        ledger.updateBudget(YearMonth.from(ledger.today()), 50_000, false)
+        val reviewId = ledger.dao.reviews().first().single().smsId
+        val draft = EntryDraft(account.id, 10_000, Direction.DEBIT, ledger.today(), "Reviewed", null)
+        ledger.saveEntry(draft, reviewId = reviewId)
+        ledger.saveEntry(draft, reviewId = reviewId)
+        assertEquals(40_000.toBigInteger(), ledger.dashboard().allowance?.remaining)
+        assertTrue(ledger.dao.reviews().first().isEmpty())
+    }
+}

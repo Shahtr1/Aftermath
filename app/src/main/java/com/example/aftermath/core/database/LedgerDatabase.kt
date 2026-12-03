@@ -1,0 +1,78 @@
+package com.example.aftermath.core.database
+
+import androidx.room.*
+import androidx.sqlite.db.SupportSQLiteQuery
+import kotlinx.coroutines.flow.Flow
+
+@Database(
+    entities = [Account::class, SmsRecord::class, Entry::class, EntryRevision::class, Review::class,
+        Tombstone::class, BudgetPeriod::class, BudgetRevision::class, Configuration::class, SyncState::class],
+    version = 1,
+    exportSchema = true
+)
+abstract class LedgerDatabase : RoomDatabase() {
+    abstract fun ledger(): LedgerDao
+}
+
+@Dao
+interface LedgerDao {
+    @Query("SELECT * FROM accounts ORDER BY id") fun observeAccounts(): Flow<List<Account>>
+    @Query("SELECT * FROM accounts WHERE id = :id") suspend fun account(id: Long): Account?
+    @Query("SELECT * FROM accounts WHERE bank = :bank AND kind = :kind AND suffix = :suffix")
+    suspend fun candidates(bank: String, kind: String, suffix: String): List<Account>
+    @Insert suspend fun insertAccount(account: Account): Long
+    @Update suspend fun updateAccount(account: Account)
+
+    @Query("SELECT * FROM sms WHERE fingerprint = :key") suspend fun smsByFingerprint(key: String): SmsRecord?
+    @Query("SELECT * FROM sms WHERE id = :id") suspend fun sms(id: Long): SmsRecord?
+    @Insert suspend fun insertSms(sms: SmsRecord): Long
+    @Query("DELETE FROM sms WHERE id = :id") suspend fun deleteSms(id: Long)
+
+    @Query("SELECT * FROM entries WHERE id = :id") suspend fun entry(id: Long): Entry?
+    @Query("SELECT * FROM entries WHERE id = :id") fun watchEntry(id: Long): Flow<Entry?>
+    @Query("SELECT * FROM entries WHERE smsId = :id") suspend fun entryBySms(id: Long): Entry?
+    @Query("SELECT EXISTS(SELECT 1 FROM entries e JOIN sms s ON s.id = e.smsId WHERE e.reference = :reference AND s.receivedAt BETWEEN :from AND :until)")
+    suspend fun hasNearbyReference(reference: String, from: Long, until: Long): Boolean
+    @Query("SELECT * FROM entries WHERE accountId = :account AND day = :day AND amount = :amount AND direction = :direction AND smsId IS NOT NULL")
+    suspend fun sameValue(account: Long, day: Long, amount: Long, direction: com.example.aftermath.domain.Direction): List<Entry>
+    @Query("SELECT * FROM entries WHERE accountId = :account AND included = 1 AND deletedAt IS NULL AND day BETWEEN :first AND :last")
+    suspend fun budgetEntries(account: Long, first: Long, last: Long): List<Entry>
+    @Query("SELECT * FROM entries WHERE deletedAt IS NULL AND included = 1 AND accountId = :account AND day <= :through ORDER BY day")
+    suspend fun analyticsEntries(account: Long, through: Long): List<Entry>
+    @Query("SELECT description, day, amount FROM entries WHERE deletedAt IS NULL AND included = 1 AND accountId = :account AND direction = 'DEBIT' AND day <= :through AND length(trim(description)) >= 3 ORDER BY day")
+    fun watchObservedCharges(account: Long, through: Long): Flow<List<com.example.aftermath.domain.ObservedCharge>>
+    @Query("SELECT * FROM entries WHERE deletedAt IS NULL ORDER BY day DESC, id DESC LIMIT 5")
+    suspend fun recent(): List<Entry>
+    @Query("SELECT MIN(day) FROM entries WHERE deletedAt IS NULL") fun oldest(): Flow<Long?>
+    @RawQuery(observedEntities = [Entry::class, SmsRecord::class, Account::class])
+    fun search(query: SupportSQLiteQuery): Flow<List<Entry>>
+    @Insert suspend fun insertEntry(entry: Entry): Long
+    @Update suspend fun updateEntry(entry: Entry)
+    @Query("DELETE FROM entries WHERE id = :id") suspend fun deleteEntry(id: Long)
+
+    @Insert suspend fun revise(revision: EntryRevision)
+    @Query("SELECT * FROM entry_revisions WHERE entryId = :id ORDER BY id")
+    fun revisions(id: Long): Flow<List<EntryRevision>>
+
+    @Upsert suspend fun putReview(review: Review)
+    @Query("SELECT * FROM review WHERE smsId = :id") suspend fun review(id: Long): Review?
+    @Query("SELECT * FROM review WHERE status = 'OPEN' ORDER BY smsId DESC") fun reviews(): Flow<List<Review>>
+    @Query("SELECT COUNT(*) FROM review WHERE status = 'OPEN'") suspend fun reviewCount(): Int
+    @Query("SELECT smsId FROM review WHERE status = 'OPEN' AND parserVersion < :version AND smsId > :after ORDER BY smsId LIMIT 100")
+    suspend fun olderOpenReviews(version: Int, after: Long): List<Long>
+    @Query("SELECT COUNT(*) FROM entries WHERE smsId IS NOT NULL AND deletedAt IS NULL")
+    fun activeSmsCount(): Flow<Int>
+    @Query("SELECT EXISTS(SELECT 1 FROM tombstones WHERE fingerprint = :key)") suspend fun tombstoned(key: String): Boolean
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun tombstone(value: Tombstone)
+
+    @Query("SELECT * FROM periods WHERE month = :month") suspend fun period(month: String): BudgetPeriod?
+    @Query("SELECT * FROM periods ORDER BY month DESC") fun periods(): Flow<List<BudgetPeriod>>
+    @Upsert suspend fun putPeriod(period: BudgetPeriod)
+    @Insert suspend fun budgetRevision(revision: BudgetRevision)
+    @Query("SELECT * FROM budget_revisions ORDER BY id DESC") fun budgetRevisions(): Flow<List<BudgetRevision>>
+    @Query("SELECT * FROM configuration WHERE id = 1") suspend fun configuration(): Configuration?
+    @Upsert suspend fun configure(configuration: Configuration)
+    @Query("SELECT * FROM sync_state WHERE id = 1") suspend fun sync(): SyncState?
+    @Query("SELECT * FROM sync_state WHERE id = 1") fun observeSync(): Flow<SyncState?>
+    @Upsert suspend fun saveSync(state: SyncState)
+}
