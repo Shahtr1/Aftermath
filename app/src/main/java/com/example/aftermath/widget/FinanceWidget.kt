@@ -8,6 +8,7 @@ import android.graphics.Path
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
@@ -42,8 +43,10 @@ import com.example.aftermath.ui.theme.Muted
 import com.example.aftermath.ui.theme.Signal
 import com.example.aftermath.ui.theme.SignalTrack
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
 
 private val healthPageKey = booleanPreferencesKey("showBudgetHealth")
 private val privacyKey = booleanPreferencesKey("private")
@@ -52,17 +55,20 @@ class FinanceWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    override suspend fun provideGlance(context: Context, id: GlanceId) {
+    override suspend fun provideGlance(context: Context, id: GlanceId): Unit = coroutineScope {
         val app = context.applicationContext as AftermathApp
-        val dashboards = app.observeWidgetDate().flatMapLatest { app.ledger.observeDashboard() }
+        // Share the initial query and subsequent updates across all launcher sizes in this session.
+        val dashboards = app.observeWidgetDate().flatMapLatest { app.ledger.observeDashboard() }.stateIn(this)
         val privacySetting = app.observeWidgetPrivacy()
-        val initialDashboard = app.ledger.dashboard()
         val initialPrivacy = privacySetting.first()
         provideContent {
-            val dashboard by dashboards.collectAsState(initialDashboard)
+            val dashboard by dashboards.collectAsState()
             val hideByDefault by privacySetting.collectAsState(initialPrivacy)
             val prefs = currentState<Preferences>()
-            FinanceContent(dashboard.allowance, BudgetEngine.health(dashboard.period?.amount, dashboard.allowance, dashboard.day),
+            val health = remember(dashboard) {
+                BudgetEngine.health(dashboard.period?.amount, dashboard.allowance, dashboard.day)
+            }
+            FinanceContent(dashboard.allowance, health,
                 showHealth = prefs[healthPageKey] == true, hideByDefault = hideByDefault, hideAmounts = prefs[privacyKey] == true)
         }
     }
@@ -287,6 +293,6 @@ class ToggleWidgetPrivacy : ActionCallback {
     }
 }
 
-class FinanceWidgetReceiver : GlanceAppWidgetReceiver() {
+class FinanceWidgetReceiver : DateAwareWidgetReceiver() {
     override val glanceAppWidget = FinanceWidget()
 }

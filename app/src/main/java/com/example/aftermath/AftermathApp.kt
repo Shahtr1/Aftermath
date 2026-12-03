@@ -1,7 +1,10 @@
 package com.example.aftermath
 
 import android.app.Application
+import android.content.Intent
+import android.content.IntentFilter
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import com.example.aftermath.data.Ledger
 import com.example.aftermath.data.sms.IciciParser
@@ -14,6 +17,7 @@ import com.example.aftermath.data.Notifications
 import com.example.aftermath.data.backup.AutomaticBackups
 import com.example.aftermath.widget.FinanceWidget
 import com.example.aftermath.widget.SpendingHeatWidget
+import com.example.aftermath.widget.WidgetRefreshReceiver
 import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +56,8 @@ class AftermathApp : Application() {
         super.onCreate()
         SyncSchedule.periodic(this)
         Notifications.schedule(this)
+        ContextCompat.registerReceiver(this, WidgetRefreshReceiver(), IntentFilter(Intent.ACTION_DATE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED)
         widgetScope.launch {
             // Coalesce commits from bulk imports before waking the launcher widgets.
             merge(ledger.observeFinancialChanges().map { Unit }, observeWidgetPrivacy().map { Unit })
@@ -69,7 +75,7 @@ class AftermathApp : Application() {
         }
     }
 
-    private suspend fun refreshWidgets() {
+    internal suspend fun refreshWidgets() {
         widgetRefreshes.update { it + 1 }
         FinanceWidget().updateAll(this)
         SpendingHeatWidget().updateAll(this)
