@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -25,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import com.example.aftermath.data.PlannedBillStatus
 import com.example.aftermath.domain.Money
@@ -109,7 +109,7 @@ private fun PlannedBillRow(status: PlannedBillStatus, open: () -> Unit) {
             Text(label, color = if (paid) PaidBill else Muted, style = MaterialTheme.typography.bodySmall)
         }
         Text(Money.display(status.bill.amount), style = MaterialTheme.typography.titleMedium)
-        Text("›", Modifier.clearAndSetSemantics {}, color = Muted, style = MaterialTheme.typography.titleLarge)
+        AppIcon(FinanceIcon.Right, Modifier.size(16.dp), Muted)
     }
 }
 
@@ -140,7 +140,7 @@ private fun BillOption(title: String, subtitle: String, action: () -> Unit) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
                 Text(subtitle, color = Muted, style = MaterialTheme.typography.bodySmall)
             }
-            Text("›", Modifier.clearAndSetSemantics {}, color = Muted, style = MaterialTheme.typography.titleLarge)
+            AppIcon(FinanceIcon.Right, Modifier.size(16.dp), Muted)
         }
     }
 }

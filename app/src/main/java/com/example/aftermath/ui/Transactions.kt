@@ -19,6 +19,8 @@ import com.example.aftermath.domain.Direction
 import com.example.aftermath.domain.Money
 import com.example.aftermath.domain.financialZone
 import com.example.aftermath.feature.FinanceViewModel
+import com.example.aftermath.ui.theme.AppCredit
+import com.example.aftermath.ui.theme.AppDebit
 import com.example.aftermath.ui.theme.Muted
 import java.time.Instant
 import java.time.LocalDate
@@ -61,39 +63,57 @@ fun Transactions(vm: FinanceViewModel, deleted: Boolean, open: (Long) -> Unit,
         limit = 150
         selected = emptySet()
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(text, { text = it.take(200) }, Modifier.weight(1f), label = { Text("Search transactions") },
-                singleLine = true)
-            if (!deleted) {
-                IconAction("▦", "Financial calendar", action = calendar)
-                IconAction("+", "Add transaction", action = add)
+    Column(Modifier.fillMaxSize().padding(horizontal = 18.dp).padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(text, { text = it.take(200) }, Modifier.fillMaxWidth(), label = { Text("Search transactions") },
+            singleLine = true, leadingIcon = { AppIcon(FinanceIcon.Search, tint = Muted) },
+            trailingIcon = {
+                if (text.isNotEmpty()) IconAction(FinanceIcon.Close, "Clear search") { text = "" }
+            })
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!deleted && !selecting) {
+                Button(onClick = add) {
+                    AppIcon(FinanceIcon.Add, Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add transaction")
+                }
+                Spacer(Modifier.weight(1f))
+                IconAction(FinanceIcon.Calendar, "Financial calendar", action = calendar)
+            } else {
+                Text(if (selecting) "${selected.size} selected" else "Deleted transactions", Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium)
             }
-            IconAction(if (selecting) "×" else "☑", if (selecting) "Cancel selection" else "Select transactions") {
+            IconAction(if (selecting) FinanceIcon.Close else FinanceIcon.Select, if (selecting) "Cancel selection" else "Select transactions") {
                 selecting = !selecting; selected = emptySet()
             }
         }
         if (selecting) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${selected.size} selected", Modifier.weight(1f))
-                if (deleted) IconAction("↶", "Restore selected", selected.isNotEmpty()) {
+            FinancialPanel(padding = 4.dp) { Row(verticalAlignment = Alignment.CenterVertically) {
+                if (deleted) IconAction(FinanceIcon.Undo, "Restore selected", selected.isNotEmpty()) {
                     vm.action(after = { selected = emptySet(); selecting = false }) { vm.ledger.setDeleted(selected, false) }
                 } else {
-                    IconAction("✓", "Include selected", selected.isNotEmpty()) { vm.action { vm.ledger.setIncluded(selected, true) } }
-                    IconAction("⊘", "Exclude selected", selected.isNotEmpty()) { vm.action { vm.ledger.setIncluded(selected, false) } }
-                    IconAction("⌫", "Delete selected", selected.isNotEmpty()) {
+                    IconAction(FinanceIcon.Check, "Include selected", selected.isNotEmpty()) { vm.action { vm.ledger.setIncluded(selected, true) } }
+                    IconAction(FinanceIcon.Exclude, "Exclude selected", selected.isNotEmpty()) { vm.action { vm.ledger.setIncluded(selected, false) } }
+                    IconAction(FinanceIcon.Trash, "Delete selected", selected.isNotEmpty()) {
                         delete(selected); selected = emptySet(); selecting = false
                     }
                 }
-            }
+            } }
         }
-        LazyColumn(Modifier.weight(1f)) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item {
-                if (!deleted) MonthControls(month, now) { monthKey = it.toString(); range = true; first = ""; last = "" }
+                if (!deleted) {
+                    FinancialPanel(padding = 4.dp) {
+                        MonthControls(month, now) { monthKey = it.toString(); range = true; first = ""; last = "" }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
                 Section(vm, if (deleted) "deleted.filters" else "search.filters", "Search filters", default = false,
-                    summary = "$applied active") {
+                    summary = "$applied active", icon = FinanceIcon.Filter) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilterChip(range, { range = !range }, { Text("Selected month") })
                             FilterChip(manual, { manual = !manual }, { Text("Manual") })
                             FilterChip(edited, { edited = !edited }, { Text("Edited") })
@@ -124,7 +144,9 @@ fun Transactions(vm: FinanceViewModel, deleted: Boolean, open: (Long) -> Unit,
                     }
                 }
             }
-            if (groups.isEmpty()) item { Empty(if (deleted) "No deleted transactions found" else "No transactions match this view") }
+            if (groups.isEmpty()) item {
+                FinancialPanel { Empty(if (deleted) "No deleted transactions found" else "No transactions match this view") }
+            }
             groups.forEach { (day, rows) ->
                 item(key = day) {
                     val local = LocalDate.ofEpochDay(day)
@@ -152,12 +174,31 @@ fun EntryDetails(vm: FinanceViewModel, id: Long, edit: () -> Unit, delete: () ->
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     var purge by remember { mutableStateOf(false) }
     Page {
-        Text(Money.display(row.amount), style = MaterialTheme.typography.displayLarge)
+        FinancialPanel {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val credit = row.direction == Direction.CREDIT
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    IconTile(if (credit) FinanceIcon.Credit else FinanceIcon.Debit, if (credit) AppCredit else AppDebit)
+                    Text(row.description.ifBlank { if (credit) "Credit" else "Debit" }, style = MaterialTheme.typography.titleMedium)
+                }
+                Text(Money.display(row.amount), style = MaterialTheme.typography.displaySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (row.deletedAt == null) {
+                        OutlinedButton(onClick = edit) { Text("Edit transaction") }
+                        TextButton(onClick = delete) { Text("Delete transaction", color = AppDebit) }
+                    } else {
+                        OutlinedButton(onClick = { vm.action(after = close) { vm.ledger.setDeleted(setOf(id), false) } }) {
+                            Text("Restore transaction")
+                        }
+                        TextButton(onClick = { purge = true }) { Text("Permanently delete transaction", color = AppDebit) }
+                    }
+                }
+            }
+        }
         Section(vm, "entry.summary", "Summary", true) {
             Metric("Type", row.direction.name.lowercase().replaceFirstChar { it.uppercase() })
             Metric("Account", accounts.firstOrNull { it.id == row.accountId }?.name ?: "—")
             Metric("Date", LocalDate.ofEpochDay(row.day).format(dateFormat))
-            Text(row.description)
             if (row.deletedAt != null) Metric("Deleted", timestamp(row.deletedAt))
         }
         Section(vm, "entry.impact", "Budget impact", true) {
@@ -189,15 +230,6 @@ fun EntryDetails(vm: FinanceViewModel, id: Long, edit: () -> Unit, delete: () ->
             }
             if (row.edited && row.smsId != null && row.deletedAt == null) {
                 TextButton(onClick = { vm.action { vm.ledger.resetEntry(id) } }) { Text("Reset parsed values") }
-            }
-        }
-        Row {
-            if (row.deletedAt == null) {
-                IconAction("✎", "Edit transaction", action = edit)
-                IconAction("⌫", "Delete transaction", action = delete)
-            } else {
-                IconAction("↶", "Restore transaction") { vm.action(after = close) { vm.ledger.setDeleted(setOf(id), false) } }
-                IconAction("⌫", "Permanently delete transaction") { purge = true }
             }
         }
     }
@@ -275,9 +307,10 @@ fun EntryForm(vm: FinanceViewModel, mode: String, id: Long, close: () -> Unit) {
 internal fun Picker(label: String, options: Map<Long, String>, selected: Long?, allowEmpty: Boolean = true,
     choose: (Long?) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Box {
-        OutlinedButton(onClick = { open = true }, enabled = options.isNotEmpty()) {
-            Text("$label · ${options[selected] ?: if (allowEmpty) "All" else "Choose"}")
+    Box(Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { open = true }, enabled = options.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+            Text("$label · ${options[selected] ?: if (allowEmpty) "All" else "Choose"}", Modifier.weight(1f))
+            AppIcon(FinanceIcon.Down, Modifier.size(16.dp))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             if (allowEmpty) DropdownMenuItem(text = { Text("All accounts") }, onClick = { choose(null); open = false })

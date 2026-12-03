@@ -5,13 +5,14 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,18 +34,26 @@ fun SettingsPage(vm: FinanceViewModel, grant: () -> Unit, grantNotifications: ()
     val reviewItems by vm.reviews.collectAsStateWithLifecycle()
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     Page {
-        Column {
-            SettingsLink("Bank accounts") { open("accounts") }
+        FinancialPanel(padding = 0.dp) {
+            SettingsLink(FinanceIcon.Account, "Bank accounts", "Choose your spending account") { open("accounts") }
             HorizontalDivider(color = Line)
-            SettingsLink("Review Centre") { open("review") }
+            SettingsLink(FinanceIcon.Review, "Review Centre",
+                if (reviewItems.isEmpty()) "No messages awaiting review" else "${reviewItems.size} awaiting review") { open("review") }
             HorizontalDivider(color = Line)
-            SettingsLink("Recently Deleted") { open("deleted") }
+            SettingsLink(FinanceIcon.Trash, "Recently Deleted", "Review or restore deleted transactions") { open("deleted") }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(sync?.status ?: "Waiting for synchronization", Modifier.weight(1f))
-            IconAction("↻", "Synchronize inbox") { vm.sync(true) }
+        FinancialPanel {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                IconTile(FinanceIcon.Refresh)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("SMS inbox", style = MaterialTheme.typography.titleMedium)
+                    Text(sync?.status ?: "Waiting for synchronization", color = Muted, style = MaterialTheme.typography.bodyMedium)
+                }
+                IconAction(FinanceIcon.Refresh, "Synchronize inbox") { vm.sync(true) }
+            }
         }
-        Section(vm, "settings.sync", "Synchronization details", default = false) {
+        Section(vm, "settings.sync", "Synchronization details", default = false, icon = FinanceIcon.Info) {
             Metric("Read SMS", if (vm.inbox.canRead()) "Granted" else "Unavailable")
             Metric("Receive SMS", if (vm.inbox.canReceive()) "Granted" else "Unavailable")
             if (!vm.inbox.canRead() || !vm.inbox.canReceive()) {
@@ -66,11 +75,11 @@ fun SettingsPage(vm: FinanceViewModel, grant: () -> Unit, grantNotifications: ()
                 "Reconciliation rereads available inbox records to recover missed processing. Deleted or unavailable inbox history can leave gaps.")
             TextButton(onClick = { open("diagnostics") }) { Text("ICICI format diagnostics") }
         }
-        Section(vm, "settings.notifications", "Notification preferences") {
+        Section(vm, "settings.notifications", "Notification preferences", icon = FinanceIcon.Bell) {
             NotificationSettings(vm, grantNotifications)
         }
-        Section(vm, "settings.backup", "Backup and recovery") { BackupSettings(vm) }
-        Section(vm, "settings.privacy", "Privacy and security") {
+        Section(vm, "settings.backup", "Backup and recovery", icon = FinanceIcon.Backup) { BackupSettings(vm) }
+        Section(vm, "settings.privacy", "Privacy and security", icon = FinanceIcon.Shield) {
             Toggle("Biometric or device lock", prefs[booleanPreferencesKey("lock")] == true) { value ->
                 authenticate { vm.action { vm.preferences.set("lock", value) } }
             }
@@ -88,7 +97,7 @@ fun SettingsPage(vm: FinanceViewModel, grant: () -> Unit, grantNotifications: ()
                 vm.action { vm.preferences.set("widget.private", it) }
             }
         }
-        Section(vm, "settings.widgets", "Home screen widgets") {
+        Section(vm, "settings.widgets", "Home screen widgets", icon = FinanceIcon.Widget) {
             val widgetManager = android.appwidget.AppWidgetManager.getInstance(context)
             if (widgetManager.isRequestPinAppWidgetSupported) {
                 TextButton(onClick = {
@@ -106,13 +115,17 @@ fun SettingsPage(vm: FinanceViewModel, grant: () -> Unit, grantNotifications: ()
 }
 
 @Composable
-private fun SettingsLink(label: String, open: () -> Unit) {
+private fun SettingsLink(icon: FinanceIcon, label: String, description: String, open: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = open).padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+        Modifier.fillMaxWidth().heightIn(min = 68.dp).clickable(onClick = open).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        Text("›", Modifier.clearAndSetSemantics {}, color = Muted, style = MaterialTheme.typography.titleLarge)
+        IconTile(icon)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.titleMedium)
+            Text(description, color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
+        AppIcon(FinanceIcon.Right, Modifier.size(16.dp), Muted)
     }
 }
 
@@ -121,21 +134,28 @@ fun AccountsPage(vm: FinanceViewModel, dashboard: Dashboard?, edit: (Long) -> Un
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     var confirming by remember { mutableStateOf<Long?>(null) }
     Page {
+        Button(onClick = { edit(0) }) {
+            AppIcon(FinanceIcon.Add, Modifier.size(17.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Add account")
+        }
         if (accounts.isEmpty()) Empty("No accounts discovered yet. Grant SMS access or create an account.")
         accounts.forEach { account ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(account.name)
-                    Text(if (dashboard?.config?.accountId == account.id) "Spending account" else account.bank, color = Muted)
-                }
-                IconAction("✎", "Rename ${account.name}") { edit(account.id) }
-                IconAction("✓", "Use ${account.name} for spending", dashboard?.config?.accountId != account.id) {
-                    confirming = account.id
+            val active = dashboard?.config?.accountId == account.id
+            FinancialPanel {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconTile(FinanceIcon.Account)
+                    Column(Modifier.weight(1f)) {
+                        Text(account.name, style = MaterialTheme.typography.titleMedium)
+                        Text(if (active) "Spending account" else account.bank,
+                            color = if (active) MaterialTheme.colorScheme.secondary else Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    IconAction(FinanceIcon.Edit, "Rename ${account.name}") { edit(account.id) }
+                    IconAction(FinanceIcon.Check, "Use ${account.name} for spending", !active) { confirming = account.id }
                 }
             }
-            HorizontalDivider()
         }
-        OutlinedButton(onClick = { edit(0) }) { Text("Add account") }
     }
     confirming?.let { id ->
         Confirm("Change spending account?", "This account’s included debits and credits will determine the current and future budget periods. Previous periods keep their existing account.",
@@ -161,7 +181,8 @@ fun AccountForm(vm: FinanceViewModel, id: Long, close: () -> Unit) {
 fun ReviewPage(vm: FinanceViewModel, correct: (Long) -> Unit) {
     val reviews by vm.reviews.collectAsStateWithLifecycle()
     var purge by remember { mutableStateOf<Long?>(null) }
-    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize().padding(horizontal = 22.dp)) {
+    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        contentPadding = PaddingValues(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (reviews.isEmpty()) item { Empty("No messages awaiting review") }
         reviews.forEach { review ->
             item(key = review.smsId) {
@@ -169,9 +190,9 @@ fun ReviewPage(vm: FinanceViewModel, correct: (Long) -> Unit) {
                     OriginalSms(vm, review.smsId)
                     TextButton(onClick = { correct(review.smsId) }) { Text("Correct and confirm") }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        ReviewAction("↻", "Retry") { vm.action { vm.ingestor.retry(review.smsId) } }
-                        ReviewAction("⊘", "Ignore") { vm.action { vm.ledger.ignoreReview(review.smsId, false) } }
-                        ReviewAction("⌫", "Delete") { purge = review.smsId }
+                        ReviewAction(FinanceIcon.Refresh, "Retry") { vm.action { vm.ingestor.retry(review.smsId) } }
+                        ReviewAction(FinanceIcon.Exclude, "Ignore") { vm.action { vm.ledger.ignoreReview(review.smsId, false) } }
+                        ReviewAction(FinanceIcon.Trash, "Delete") { purge = review.smsId }
                     }
                 }
             }
@@ -184,9 +205,9 @@ fun ReviewPage(vm: FinanceViewModel, correct: (Long) -> Unit) {
 }
 
 @Composable
-private fun ReviewAction(symbol: String, label: String, onClick: () -> Unit) {
+private fun ReviewAction(icon: FinanceIcon, label: String, onClick: () -> Unit) {
     TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
-        Text(symbol, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleMedium)
+        AppIcon(icon, Modifier.size(17.dp))
         Spacer(Modifier.width(6.dp))
         Text(label)
     }
@@ -211,8 +232,9 @@ fun DiagnosticsPage(vm: FinanceViewModel) {
 
 @Composable
 internal fun Toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked, change)
+    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).toggleable(checked, role = Role.Switch, onValueChange = change),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(checked, onCheckedChange = null)
     }
 }

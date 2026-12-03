@@ -1,12 +1,15 @@
 package com.example.aftermath.ui.theme
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 val Ink = Color(0xFF101010)
@@ -18,20 +21,29 @@ internal val SpendingHeatColors = listOf(
     Color(0xFF25252B), Color(0xFF482A32), Color(0xFF713641), Color(0xFFA33E50), Color(0xFFEF808D)
 )
 val Line = Color(0xFF303030)
+internal val AppCredit = Color(0xFFB9D8C0)
+internal val AppDebit = Color(0xFFEFB2BA)
 
 private val colors = darkColorScheme(
     primary = Color(0xFFF2F2F2), onPrimary = Ink, background = Ink, surface = Surface,
     onBackground = Color(0xFFF2F2F2), onSurface = Color(0xFFF2F2F2), onSurfaceVariant = Muted,
-    surfaceVariant = Color(0xFF242424), outline = Line, error = Signal, onError = Ink,
-    secondaryContainer = Color(0xFF2A2A2A), onSecondaryContainer = Color.White
+    surfaceVariant = Color(0xFF252626), outline = Color(0xFF686C69), outlineVariant = Line, error = Signal, onError = Ink,
+    surfaceContainerLow = Surface, surfaceContainer = Color(0xFF202120), surfaceContainerHigh = Color(0xFF242524),
+    surfaceContainerHighest = Color(0xFF2B2D2B), secondary = AppCredit,
+    secondaryContainer = Color(0xFF29372F), onSecondaryContainer = Color(0xFFDBEBDF)
 )
 
 @Composable
 fun AftermathTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = colors,
+        shapes = Shapes(
+            small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp),
+            large = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(26.dp)
+        ),
         typography = Typography(
             displayLarge = TextStyle(fontSize = 51.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum"),
+            headlineMedium = TextStyle(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold),
             titleLarge = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.SemiBold),
             titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Medium),
             bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 23.sp),

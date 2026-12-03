@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -47,17 +48,19 @@ fun BackupSettings(vm: FinanceViewModel) {
         if (it != null) vm.action { vm.backup.csv(it) }
     }
 
-    TextButton(enabled = state != null && !busy, onClick = {
+    Button(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), enabled = state != null && !busy, onClick = {
         if (state?.hasPassword == true) export.launch("aftermath.afbackup")
         else setup = PasswordSetup.CREATE_BACKUP
     }) { Text("Create encrypted backup") }
-    TextButton(enabled = state != null && !busy, onClick = { import.launch(arrayOf("application/octet-stream", "*/*")) }) {
+    OutlinedButton(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), enabled = state != null && !busy,
+        onClick = { import.launch(arrayOf("application/octet-stream", "*/*")) }) {
         Text("Restore encrypted backup")
     }
     state?.let { status ->
         TextButton(enabled = !busy, onClick = { setup = PasswordSetup.CHANGE_PASSWORD }) {
             Text(if (status.hasPassword) "Change backup password" else "Set backup password")
         }
+        HorizontalDivider(Modifier.padding(vertical = 9.dp), color = MaterialTheme.colorScheme.outlineVariant)
         AutomaticBackupSettings(vm, status, busy)
     }
     TextButton(enabled = !busy, onClick = { csvWarning = true }) { Text("Export transactions as CSV") }

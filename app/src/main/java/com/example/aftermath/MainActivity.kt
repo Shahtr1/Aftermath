@@ -18,7 +18,10 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.aftermath.feature.FinanceViewModel
+import com.example.aftermath.ui.FinanceIcon
 import com.example.aftermath.ui.FinanceNavigation
+import com.example.aftermath.ui.FinancialPanel
+import com.example.aftermath.ui.IconTile
 import com.example.aftermath.ui.theme.AftermathTheme
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -52,11 +55,17 @@ class MainActivity : FragmentActivity() {
                         settings == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                         settings?.get(booleanPreferencesKey("lock")) == true && !unlocked -> {
                             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
-                                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Aftermath is locked")
-                                val error by model.error.collectAsStateWithLifecycle()
-                                error?.let { Text(it) }
-                                Button(onClick = { authenticate { unlocked = true } }) { Text("Unlock") }
+                                    verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                                FinancialPanel {
+                                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally) {
+                                        IconTile(FinanceIcon.Shield)
+                                        Text("Aftermath is locked", style = MaterialTheme.typography.titleLarge)
+                                        val error by model.error.collectAsStateWithLifecycle()
+                                        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                                        Button(onClick = { authenticate { unlocked = true } }) { Text("Unlock") }
+                                    }
+                                }
                             }
                         }
                         else -> FinanceNavigation(model, {

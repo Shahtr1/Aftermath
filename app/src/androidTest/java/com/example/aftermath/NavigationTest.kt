@@ -52,4 +52,19 @@ class NavigationTest {
             }
         }
     }
+
+    @Test fun tabsCalendarAndTransactionFormStayReachable() {
+        rule.onNodeWithText("Budget").performClick()
+        rule.onNodeWithText("Current monthly budget").assertIsDisplayed()
+        rule.onNodeWithText("Insights").performClick()
+        rule.onNodeWithText("Financial insights").assertExists()
+        rule.onNodeWithText("Transactions").performClick()
+        rule.onNodeWithContentDescription("Financial calendar").performClick()
+        rule.onNodeWithText("Total spending").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("Add transaction").performClick()
+        rule.onNodeWithText("Amount in rupees").assertIsDisplayed()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithText("Search transactions").assertIsDisplayed()
+    }
 }

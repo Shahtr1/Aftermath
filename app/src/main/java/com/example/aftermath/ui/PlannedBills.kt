@@ -223,7 +223,8 @@ internal fun MonthPaymentsDialog(month: YearMonth, entries: List<Entry>?, linked
                 if (choosing) Text(if (billName == null) "Choose a payment to fill in the bill details."
                     else "Choose the transaction that paid $billName.", style = MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(query, { query = it.take(120) }, Modifier.fillMaxWidth(),
-                    label = { Text("Search payments") }, singleLine = true)
+                    label = { Text("Search payments") }, singleLine = true,
+                    leadingIcon = { AppIcon(FinanceIcon.Search, tint = Muted) })
                 if (!choosing && billName == null) FilterChip(linkedOnly, { linkedOnly = !linkedOnly }, { Text("Bill payments only") })
                 when {
                     visibleEntries == null -> Empty("Loading payments")

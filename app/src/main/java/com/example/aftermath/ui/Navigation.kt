@@ -1,9 +1,10 @@
 package com.example.aftermath.ui
 
-import android.content.Intent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,7 +13,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
@@ -25,14 +29,16 @@ import com.example.aftermath.feature.FinanceViewModel
 import com.example.aftermath.ui.theme.Line
 import com.example.aftermath.ui.theme.Muted
 import com.example.aftermath.ui.theme.Signal
+import com.example.aftermath.ui.theme.AppCredit
+import com.example.aftermath.ui.theme.AppDebit
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val tabs = linkedMapOf("home" to ("Home" to "⌂"), "transactions" to ("Transactions" to "≡"),
-    "budget" to ("Budget" to "◫"), "insights" to ("Insights" to "◴"))
+private val tabs = linkedMapOf("home" to ("Home" to FinanceIcon.Home), "transactions" to ("Transactions" to FinanceIcon.Transactions),
+    "budget" to ("Budget" to FinanceIcon.Budget), "insights" to ("Insights" to FinanceIcon.Insights))
 internal val dateFormat = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy", java.util.Locale.ENGLISH)
 internal val monthFormat = DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale.ENGLISH)
 
@@ -66,7 +72,8 @@ fun FinanceNavigation(vm: FinanceViewModel, grantSms: () -> Unit,
             if (vm.ledger.today() != dashboard?.day) vm.refresh()
         }
     }
-    Scaffold(contentWindowInsets = WindowInsets.safeDrawing, snackbarHost = { SnackbarHost(snackbar) },
+    Scaffold(contentWindowInsets = WindowInsets.safeDrawing, containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             if (!route.startsWith("form") && !route.startsWith("budgetEdit") && !route.startsWith("accountEdit")) {
                 val title = if (route == "home") "Aftermath" else tabs[route]?.first ?: when (route.substringBefore('/')) {
@@ -78,20 +85,32 @@ fun FinanceNavigation(vm: FinanceViewModel, grantSms: () -> Unit,
                     "accounts" -> "Bank accounts"
                     else -> "SMS diagnostics"
                 }
-                Row(Modifier.statusBarsPadding().fillMaxWidth().heightIn(min = 62.dp).padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    if (route !in tabs) IconAction("‹", "Back") { nav.popBackStack() }
-                    Box(Modifier.weight(1f)) { PageHeading(title) }
-                    if (route in tabs) IconAction("⚙", "Settings") { nav.navigate("settings") }
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    Column {
+                        Row(Modifier.statusBarsPadding().fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 18.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            if (route !in tabs) IconAction(FinanceIcon.Back, "Back") { nav.popBackStack() }
+                            Box(Modifier.weight(1f)) { PageHeading(title) }
+                            if (route in tabs) IconAction(FinanceIcon.Settings, "Settings") { nav.navigate("settings") }
+                        }
+                        HorizontalDivider(color = Line)
+                    }
                 }
             }
         },
         bottomBar = {
-            if (route in tabs) NavigationBar {
-                tabs.forEach { (key, info) ->
-                    NavigationBarItem(selected = route == key, onClick = {
-                        nav.navigate(key) { popUpTo("home") { saveState = true }; launchSingleTop = true; restoreState = true }
-                    }, icon = { Text(info.second) }, label = { Text(info.first) })
+            if (route in tabs) Column {
+                HorizontalDivider(color = Line)
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+                    tabs.forEach { (key, info) ->
+                        NavigationBarItem(selected = route == key, onClick = {
+                            nav.navigate(key) {
+                                popUpTo("home") { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }, icon = { AppIcon(info.second, Modifier.size(22.dp)) }, label = { Text(info.first) })
+                    }
                 }
             }
         }) { padding ->
@@ -135,8 +154,8 @@ fun FinanceNavigation(vm: FinanceViewModel, grantSms: () -> Unit,
 
 @Composable
 internal fun Page(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
 }
 
 @Composable
@@ -144,34 +163,27 @@ private fun Home(vm: FinanceViewModel, dashboard: Dashboard?, grant: () -> Unit,
     accounts: () -> Unit, budget: () -> Unit, review: () -> Unit) {
     val sync by vm.sync.collectAsStateWithLifecycle()
     Page {
-        Text((dashboard?.day ?: vm.ledger.today()).format(dateFormat), color = Muted)
         val amount = dashboard?.allowance
-        FinancialPanel {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("Available to spend today", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                var info by remember { mutableStateOf(false) }
-                IconAction("?", "About today’s allowance") { info = true }
-                if (info) AlertDialog(onDismissRequest = { info = false }, title = { Text("Today’s allowance") },
-                    text = { Text("Aftermath takes the budget left after reserving for unpaid planned bills, divides it across the remaining days, and subtracts today’s everyday spending. The dots show how much of today’s allowance is still available.") },
-                    confirmButton = { TextButton(onClick = { info = false }) { Text("Close") } })
-            }
-            AllowanceGauge(amount)
-            if (amount != null) {
-                HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Line)
-                Metric("Tomorrow’s estimate", amount.tomorrow?.let(Money::display) ?: "—")
-                if (amount.remainingToday.signum() < 0) Text("Today’s deficit  ${Money.display(amount.remainingToday)}", color = Signal)
-            }
-        }
+        AllowancePanel(dashboard?.day ?: vm.ledger.today(), amount)
         if (!vm.inbox.canRead() || !vm.inbox.canReceive()) {
-            Text("Allow SMS access to automatically import ICICI transactions.", color = Muted)
-            OutlinedButton(onClick = grant) { Text("Allow SMS access") }
+            FinancialPanel {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    IconTile(FinanceIcon.Review)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Import transactions", style = MaterialTheme.typography.titleMedium)
+                        Text("Allow SMS access to automatically import ICICI transactions.", color = Muted,
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                OutlinedButton(onClick = grant, modifier = Modifier.padding(top = 8.dp)) { Text("Allow SMS access") }
+            }
         }
         if (sync?.status == "Scanning inbox") Text("Importing SMS · ${sync?.scanned} scanned", color = Muted)
         if (sync?.status?.startsWith("Synchronization failed") == true) Text(requireNotNull(sync?.status), color = Signal)
         if ((dashboard?.reviewCount ?: 0) > 0) TextButton(onClick = review) {
             Text("${dashboard?.reviewCount} to review · allowance may be incomplete", color = Signal)
         }
-        Section(vm, "home.budget", "Monthly budget", true, amount?.remaining?.let(Money::display)) {
+        Section(vm, "home.budget", "Monthly budget", true, amount?.remaining?.let(Money::display), FinanceIcon.Budget) {
             when {
                 dashboard == null -> Empty("Loading budget")
                 dashboard.config.accountId == null -> OutlinedButton(onClick = accounts) { Text("Choose spending account") }
@@ -181,30 +193,84 @@ private fun Home(vm: FinanceViewModel, dashboard: Dashboard?, grant: () -> Unit,
                         "Configured monthly budget plus included credits, less included debits.")
                     if (amount.bills.reserved.signum() > 0) Metric("Reserved for bills", Money.display(amount.bills.reserved))
                     Metric("Debits", Money.display(amount.debits)); Metric("Credits", Money.display(amount.credits))
+                    BudgetEngine.health(dashboard.period?.amount, amount, dashboard.day)?.let { health ->
+                        Metric("Budget pace", health.pace.displayLabel)
+                        if (health.pace == BudgetPace.CAUTION && health.consumedPercent != null) {
+                            Text("${health.consumedPercent}% of ${if (health.usesPlannedBills) "your everyday budget" else "your budget"} used · ${health.elapsedPercent}% of the month elapsed",
+                                color = Muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
             }
         }
-        Section(vm, "home.recent", "Recent transactions", true) {
+        Section(vm, "home.recent", "Recent transactions", true, icon = FinanceIcon.Transactions) {
             if (dashboard?.recent.isNullOrEmpty()) Empty("No transactions found")
             dashboard?.recent?.forEach { EntryRow(it) { open(it.id) } }
         }
-        Section(vm, "home.forecast", "Month-end forecast", true) { ForecastBlock(vm, dashboard) }
+        Section(vm, "home.forecast", "Month-end forecast", true, icon = FinanceIcon.TrendUp) { ForecastBlock(vm, dashboard) }
+    }
+}
+
+private val BudgetPace.displayLabel: String
+    get() = when (this) {
+        BudgetPace.ON_TRACK -> "On track"
+        BudgetPace.CAUTION -> "Above pace"
+        BudgetPace.BILLS_UNFUNDED -> "Bills underfunded"
+        BudgetPace.EXHAUSTED -> "Budget exhausted"
+        BudgetPace.OVERSPENDING -> "Overspending"
+    }
+
+@Composable
+private fun AllowancePanel(day: LocalDate, allowance: Allowance?) {
+    val surface = MaterialTheme.colorScheme.surface
+    val gradient = Brush.verticalGradient(listOf(MaterialTheme.colorScheme.secondaryContainer, surface))
+    Surface(shape = MaterialTheme.shapes.extraLarge, border = BorderStroke(1.dp, Line), color = surface) {
+        Column(Modifier.fillMaxWidth().background(gradient).padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(day.format(dateFormat), color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        style = MaterialTheme.typography.labelMedium)
+                    Text("Available to spend today", style = MaterialTheme.typography.titleLarge)
+                }
+                var info by remember { mutableStateOf(false) }
+                IconAction(FinanceIcon.Info, "About today’s allowance") { info = true }
+                if (info) AlertDialog(onDismissRequest = { info = false }, title = { Text("Today’s allowance") },
+                    text = { Text("Aftermath takes the budget left after reserving for unpaid planned bills, divides it across the remaining days, and subtracts today’s everyday spending. The dots show how much of today’s allowance is still available.") },
+                    confirmButton = { TextButton(onClick = { info = false }) { Text("Close") } })
+            }
+            AllowanceGauge(allowance)
+            if (allowance != null) {
+                HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 4.dp), color = Line)
+                Metric("Tomorrow’s estimate", allowance.tomorrow?.let(Money::display) ?: "—")
+                if (allowance.remainingToday.signum() < 0) {
+                    Text("Today’s deficit ${Money.display(allowance.remainingToday)}", color = Signal,
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
     }
 }
 
 @Composable
 internal fun EntryRow(entry: Entry, select: Boolean = false, selected: Boolean = false,
     toggle: () -> Unit = {}, open: () -> Unit) {
+    val credit = entry.direction == Direction.CREDIT
+    val tint = if (credit) AppCredit else AppDebit
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = if (select) toggle else open)
-        .padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+        .padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (select) Checkbox(selected, onCheckedChange = { toggle() })
+        else IconTile(if (credit) FinanceIcon.Credit else FinanceIcon.Debit, tint)
         Column(Modifier.weight(1f)) {
-            Text(entry.description.ifBlank { if (entry.direction == Direction.DEBIT) "Debit" else "Credit" })
+            Text(entry.description.ifBlank { if (credit) "Credit" else "Debit" },
+                style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(listOfNotNull(LocalDate.ofEpochDay(entry.day).format(dateFormat), entry.method,
-                if (!entry.included) "Excluded" else null).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Muted)
+                if (!entry.included) "Excluded" else null).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall, color = Muted)
         }
-        Text((if (entry.direction == Direction.CREDIT) "+" else "−") + Money.display(entry.amount),
-            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+        Text((if (credit) "+" else "−") + Money.display(entry.amount), Modifier.widthIn(max = 120.dp),
+            color = if (credit) tint else MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.End,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
     }
     HorizontalDivider(color = Line)
 }
@@ -212,7 +278,7 @@ internal fun EntryRow(entry: Entry, select: Boolean = false, selected: Boolean =
 @Composable
 internal fun CopyText(text: String) {
     val context = LocalContext.current
-    IconAction("▣", "Copy original SMS") {
+    IconAction(FinanceIcon.Copy, "Copy original SMS") {
         val clip = ClipData.newPlainText("Original SMS", text)
         clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
@@ -222,9 +288,9 @@ internal fun CopyText(text: String) {
 @Composable
 internal fun MonthControls(month: YearMonth, now: YearMonth, change: (YearMonth) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconAction("‹", "Previous month") { change(month.minusMonths(1)) }
-        Text(month.format(monthFormat), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        IconAction("›", "Next month", month < now) { change(month.plusMonths(1)) }
-        if (month != now) IconAction("↺", "Current month") { change(now) }
+        IconAction(FinanceIcon.Left, "Previous month") { change(month.minusMonths(1)) }
+        Text(month.format(monthFormat), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        IconAction(FinanceIcon.Right, "Next month", month < now) { change(month.plusMonths(1)) }
+        if (month != now) IconAction(FinanceIcon.Refresh, "Current month") { change(now) }
     }
 }

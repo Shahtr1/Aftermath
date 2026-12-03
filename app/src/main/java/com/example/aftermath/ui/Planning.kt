@@ -55,14 +55,22 @@ fun BudgetPage(vm: FinanceViewModel, dashboard: Dashboard?, openEntry: (Long) ->
         }
     }
     Page {
-        Section(vm, "budget.current", "Current monthly budget", true) {
+        Section(vm, "budget.current", "Current monthly budget", true, icon = FinanceIcon.Budget) {
+            dashboard?.allowance?.let { allowance ->
+                Text("Budget remaining", color = Muted, style = MaterialTheme.typography.bodyMedium)
+                Text(Money.display(allowance.remaining), style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.padding(bottom = 6.dp))
+            }
             Metric("Configured", dashboard?.period?.amount?.let(Money::display) ?: "—")
             Metric("Recurring", dashboard?.config?.recurring?.let(Money::display) ?: "—")
             dashboard?.allowance?.let {
-                Metric("Remaining", Money.display(it.remaining))
                 Metric("Available today", Money.display(it.availableToday))
             }
-            if (dashboard?.config?.accountId != null) IconAction("✎", "Edit current budget") { edit(now) }
+            if (dashboard?.config?.accountId != null) OutlinedButton(onClick = { edit(now) }, modifier = Modifier.padding(top = 4.dp)) {
+                AppIcon(FinanceIcon.Edit, Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Edit current budget")
+            }
             else Empty("Select a spending account in Settings.")
         }
         PlannedBillsSection(vm, dashboard, openEntry, chooseAccount)
@@ -71,7 +79,7 @@ fun BudgetPage(vm: FinanceViewModel, dashboard: Dashboard?, openEntry: (Long) ->
             Metric("Historical budget", period?.amount?.let(Money::display) ?: "Budget not configured")
             totals?.let { Metric("Budget remaining", Money.display(it.remaining),
                 "The historical budget plus included credits minus included debits for its spending account. Missing SMS activity can affect the result.") }
-            if (dashboard?.config?.accountId != null) IconAction("✎", "Edit historical budget") { edit(month) }
+            if (dashboard?.config?.accountId != null) IconAction(FinanceIcon.Edit, "Edit historical budget") { edit(month) }
         }
         Section(vm, "budget.revisions", "Budget modification history") {
             if (revisions.isEmpty()) Empty("No budget changes")
@@ -146,8 +154,9 @@ fun InsightsPage(vm: FinanceViewModel, dashboard: Dashboard?) {
     val recurring by rememberRecurringCharges(vm, account, today)
     val recurringTotal = remember(recurring, today) { Insights.recentRecurringTotal(recurring, today) }
     Page {
+        SpendingChart(summary?.months.orEmpty(), YearMonth.from(today))
         FinancialInsightsPanel(summary, recurringTotal, today, account != null)
-        Section(vm, "insight.forecast", "Month-end forecast", true) { ForecastDetails(summary?.forecast) }
+        Section(vm, "insight.forecast", "Month-end forecast", true, icon = FinanceIcon.TrendUp) { ForecastDetails(summary?.forecast) }
         Section(vm, "insight.months", "Monthly activity") {
             if (summary?.months.isNullOrEmpty()) Empty("No available spending account history")
             summary?.months?.forEach { month ->
@@ -233,25 +242,28 @@ private fun FinancialInsightsPanel(
         if (!hasAccount) {
             Empty("Choose a spending account to see its financial insights.")
         } else {
-            InsightRow(when (monthChange?.signum()) { -1 -> "↘"; 1 -> "↗"; else -> "→" }, trend, trendDetail)
-            InsightRow("▦", "Weekend spending", weekendDetail)
-            InsightRow("↻", "Recurring expenses", recurringTotal?.let {
+            InsightRow(when (monthChange?.signum()) {
+                -1 -> FinanceIcon.TrendDown
+                1 -> FinanceIcon.TrendUp
+                else -> FinanceIcon.Insights
+            }, trend, trendDetail)
+            InsightRow(FinanceIcon.Calendar, "Weekend spending", weekendDetail)
+            InsightRow(FinanceIcon.Refresh, "Recurring expenses", recurringTotal?.let {
                 "${Money.display(it)} in likely monthly payments, based on recent recurring debits."
             } ?: "No recent monthly payment patterns found.")
-            InsightRow("◎", "Recommended budget", summary?.estimatedBudget?.let {
+            InsightRow(FinanceIcon.Target, "Recommended budget", summary?.estimatedBudget?.let {
                 "${Money.display(it)} based on the median spending of recent months."
             } ?: "At least three months with broad observed activity are needed.")
-            InsightRow("↗", "Six-month projection", projectionDetail)
+            InsightRow(FinanceIcon.TrendUp, "Six-month projection", projectionDetail)
         }
     }
 }
 
 @Composable
-private fun InsightRow(symbol: String, title: String, detail: String) {
+private fun InsightRow(icon: FinanceIcon, title: String, detail: String) {
     HorizontalDivider(Modifier.padding(top = 13.dp), color = Line)
     Row(Modifier.padding(top = 13.dp), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-        Text(symbol, Modifier.width(22.dp).clearAndSetSemantics {}, color = Muted,
-            style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        IconTile(icon)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(detail, color = Muted, style = MaterialTheme.typography.bodyMedium)
@@ -261,10 +273,11 @@ private fun InsightRow(symbol: String, title: String, detail: String) {
 
 @Composable
 fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
-    val now = YearMonth.from(vm.ledger.today())
+    val today = vm.ledger.today()
+    val now = YearMonth.from(today)
     var key by rememberSaveable { mutableStateOf(now.toString()) }
     val month = YearMonth.parse(key)
-    var day by rememberSaveable { mutableIntStateOf(vm.ledger.today().dayOfMonth) }
+    var day by rememberSaveable { mutableIntStateOf(today.dayOfMonth) }
     val filter = remember(month) { EntryFilter(from = month.atDay(1), until = month.atEndOfMonth(), limit = -1) }
     val entries by remember(filter) { vm.ledger.search(filter) }.collectAsStateWithLifecycle(emptyList())
     val groups = remember(entries, month) {
@@ -279,17 +292,20 @@ fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
     val selectedDate = month.atDay(day.coerceAtMost(month.lengthOfMonth()))
     fun selectMonth(value: YearMonth) {
         key = value.toString()
-        day = if (value == now) vm.ledger.today().dayOfMonth else 1
+        day = if (value == now) today.dayOfMonth else 1
     }
     Page {
         FinancialPanel {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconAction("‹", "Previous month") { selectMonth(month.minusMonths(1)) }
+                IconAction(FinanceIcon.Left, "Previous month") { selectMonth(month.minusMonths(1)) }
                 Text(month.format(monthFormat), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
                     textAlign = TextAlign.Center)
-                IconAction("›", "Next month", month < now) { selectMonth(month.plusMonths(1)) }
+                IconAction(FinanceIcon.Right, "Next month", month < now) { selectMonth(month.plusMonths(1)) }
             }
-            Metric("Total spending", if (totals.isEmpty()) "—" else Money.display(monthHeatMap.totalDebits))
+            Text("Total spending", color = Muted, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 6.dp))
+            Text(if (totals.isEmpty()) "—" else Money.display(monthHeatMap.totalDebits),
+                style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(bottom = 6.dp))
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 val days = listOf(DayOfWeek.SUNDAY) + DayOfWeek.entries.take(6)
                 days.forEach { weekday ->
@@ -312,16 +328,22 @@ fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
                                     val summary = if (total == null) "No observed transactions" else
                                         "${total.count} transactions, ${Money.display(total.debits)} in debits"
                                     val isSelected = number == selectedDate.dayOfMonth
+                                    val isToday = month == now && number == today.dayOfMonth
                                     Surface(
                                         onClick = { day = number },
                                         modifier = Modifier.weight(1f).height(tileHeight).semantics {
-                                            contentDescription = "${month.atDay(number).format(dateFormat)}, $summary"
+                                            val prefix = if (isToday) "Today, " else ""
+                                            contentDescription = "$prefix${month.atDay(number).format(dateFormat)}, $summary"
                                             selected = isSelected
                                         },
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = MaterialTheme.shapes.small,
                                         color = SpendingHeatColors[level],
                                         contentColor = if (level == SpendingHeatColors.lastIndex) Ink else MaterialTheme.colorScheme.onSurface,
-                                        border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null
+                                        border = when {
+                                            isSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                            isToday -> BorderStroke(1.dp, MaterialTheme.colorScheme.secondary)
+                                            else -> null
+                                        }
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(number.toString(), Modifier.clearAndSetSemantics {},
@@ -346,7 +368,7 @@ fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(selectedDate.format(dateFormat), Modifier.weight(1f).padding(top = 10.dp, bottom = 4.dp),
                     style = MaterialTheme.typography.titleMedium)
-                if (month != now) IconAction("↺", "Current month") { selectMonth(now) }
+                if (month != now) IconAction(FinanceIcon.Refresh, "Current month") { selectMonth(now) }
             }
             totals[selectedDate.dayOfMonth]?.let {
                 Metric("Debits", Money.display(it.debits))
