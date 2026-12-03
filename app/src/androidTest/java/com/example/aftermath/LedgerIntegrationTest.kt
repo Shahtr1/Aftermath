@@ -132,7 +132,70 @@ class LedgerIntegrationTest {
         assertNull(dao.entryBySms(ignored))
         assertEquals("IGNORED", dao.review(ignored)?.status)
         assertNull(dao.entryBySms(uncertain))
-        assertEquals(2, dao.review(uncertain)?.parserVersion)
+        assertEquals(IciciParser().version, dao.review(uncertain)?.parserVersion)
+    }
+
+    @Test fun reviewedRupeeFirstDebitAffectsLedgerAndBudgetOnlyOnce() = runBlocking {
+        val dao = ledger.dao
+        val body = "Rs. 149.00 successfully debited from ICICI Bank A/c XX1234 towards EXAMPLE PAYEE via UPI. Avl Bal Rs 999.12."
+        val archived = dao.insertSms(SmsRecord(providerId = 1, fingerprint = "a".repeat(64),
+            sender = "ICICIB", body = body, receivedAt = moving.millis(), sentAt = null))
+        dao.putReview(Review(archived, "Uncertain transaction amount", 2))
+        assertEquals(1L, sms.upgradeOpenReviews())
+        assertEquals(0L, sms.upgradeOpenReviews())
+        val entry = requireNotNull(dao.entryBySms(archived))
+        assertEquals(14_900L, entry.amount)
+        assertEquals(Direction.DEBIT, entry.direction)
+        assertEquals("EXAMPLE PAYEE", entry.description)
+        assertEquals("UPI", entry.method)
+        ledger.selectAccount(entry.accountId)
+        ledger.updateBudget(YearMonth.from(ledger.today()), 50_000, recurring = true)
+        assertEquals(35_100.toBigInteger(), ledger.dashboard().allowance?.remaining)
+    }
+
+    @Test fun subscriptionNoticeLeavesReviewWithoutBlockingTheCompletedDebit() = runBlocking {
+        val dao = ledger.dao
+        val notice = "Rs 149.00 will be debited from ICICI Bank Card XX1234 towards EXAMPLE SUBSCRIPTION via UPI."
+        val archived = dao.insertSms(SmsRecord(providerId = 1, fingerprint = "b".repeat(64),
+            sender = "ICICIB", body = notice, receivedAt = moving.millis(), sentAt = null))
+        dao.putReview(Review(archived, "Transaction date after receipt", 2))
+        assertEquals(0L, sms.upgradeOpenReviews())
+        assertEquals("IGNORED", dao.review(archived)?.status)
+        assertEquals(notice, dao.sms(archived)?.body)
+        assertNull(dao.entryBySms(archived))
+        assertEquals(IngestOutcome.IGNORED, sms.ingest(BankSms(1, "ICICIB", notice, moving.millis())))
+        val completed = notice.replace("will be debited", "successfully debited")
+        assertEquals(IngestOutcome.IMPORTED, sms.ingest(BankSms(2, "ICICIB", completed, moving.millis())))
+        assertEquals(14_900L, ledger.search(EntryFilter()).first().single().amount)
+    }
+
+    @Test fun salaryCreditAndNegatedDebitsAreReprocessedWithoutDuplicateFinancialEffects() = runBlocking {
+        val dao = ledger.dao
+        suspend fun archive(number: Int, body: String): Long {
+            val id = dao.insertSms(SmsRecord(providerId = number.toLong(),
+                fingerprint = number.toString().repeat(64), sender = "ICICIB", body = body,
+                receivedAt = moving.millis(), sentAt = null))
+            dao.putReview(Review(id, "Missing or ambiguous account", 4))
+            return id
+        }
+        val salary = archive(1, "ICICI Bank Acc XX123 is credited with salary of Rs. 1,250.50 on 09-Apr-26. Info: NEFT-EXAMPLE001. The Avl Bal Rs. 5,000.00.")
+        val futureNegation = archive(2, "Rs 149.00 will not be debited from A/c XX1234.")
+        val currentNegation = archive(3, "Rs 149.00 is not debited from A/c XX1234.")
+        val upcomingDebit = archive(4, "Amount to be debited Rs. 149.00 from ICICI Bank Acc XX123.")
+        assertEquals(1L, sms.upgradeOpenReviews())
+        assertEquals(0L, sms.upgradeOpenReviews())
+        val entry = requireNotNull(dao.entryBySms(salary))
+        assertEquals(Direction.CREDIT, entry.direction)
+        assertEquals(125_050L, entry.amount)
+        assertEquals("NEFT-EXAMPLE001", entry.description)
+        assertEquals("NEFT", entry.method)
+        assertEquals("IGNORED", dao.review(futureNegation)?.status)
+        assertEquals("IGNORED", dao.review(currentNegation)?.status)
+        assertEquals("IGNORED", dao.review(upcomingDebit)?.status)
+        assertEquals(1, ledger.search(EntryFilter()).first().size)
+        ledger.selectAccount(entry.accountId)
+        ledger.updateBudget(YearMonth.from(ledger.today()), 50_000, recurring = true)
+        assertEquals(175_050.toBigInteger(), ledger.dashboard().allowance?.remaining)
     }
 
     @Test fun ambiguousAmountsMakeExactlyOneFinancialEffectAfterResolution() = runBlocking {

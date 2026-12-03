@@ -36,6 +36,17 @@ class ParserTest(private val sender: String, private val body: String, private v
             "ICICIB" to ("UPI REFUND ₹99.95 credited to account XX1234" to "CREDIT 9995"),
             "ICICIB" to ("Reversal\nrs  1,23,456.78 has been\ncredited to A/C XX1234" to "CREDIT 12345678"),
             "ICICIB" to ("Rs 100 debited from A/c XX1234 via IMPS" to "DEBIT 10000"),
+            "ICICIB" to ("rs 1,149.75 has been successfully DEBITED from ICICI Bank XX1234" to "DEBIT 114975"),
+            "ICICIB" to ("Rs 149.00 was\nsuccessfully debited from A/c XX1234" to "DEBIT 14900"),
+            "ICICIB" to ("Rs 149.00 has not been successfully debited from A/c XX1234" to "ignore"),
+            "ICICIB" to ("Rs 149.00 will be debited from Card XX1234 towards Example subscription via UPI on 11-Apr-26" to "ignore"),
+            "ICICIB" to ("Rs 149.00 successfully debited" to "review"),
+            "ICICIB" to ("Rs 149.001 successfully debited from A/c XX1234" to "review"),
+            "ICICIB" to ("Rs 149.00 will not be debited from Card XX1234 towards Example subscription" to "ignore"),
+            "ICICIB" to ("A/c XX1234 is NOT debited for Rs. 149.00 on 09-Apr-26" to "ignore"),
+            "ICICIB" to ("Rs 149.00 is not debited from A/c XX1234. Avl Bal Rs 900.00" to "ignore"),
+            "ICICIB" to ("Credited with salary of Rs. 14,000.50 on 09-Apr-26. Info: EXAMPLE EMPLOYER" to "review"),
+            "ICICIB" to ("Amount to be debited Rs. 149.00 from ICICI Bank Acc XX123" to "ignore"),
             "ICICIB" to ("Available balance Rs 1000" to "ignore"),
             "ICICIB" to ("OTP 123456 for Rs 100 debited from Account XX1234" to "ignore"),
             "ICICIB" to ("Offer expires tonight; spend INR 500" to "ignore"),
@@ -59,6 +70,50 @@ class ParserTest(private val sender: String, private val body: String, private v
 }
 
 class ParserMetadataTest {
+    @Test fun salaryCreditKeepsAmountDateAndInfoPayerSeparateFromBalance() {
+        val received = Instant.parse("2026-04-10T10:30:00Z").toEpochMilli()
+        val body = "ICICI Bank Account XX1234 is credited with salary of Rs. 1,49,000.25 on 09-Apr-26. " +
+            "Info: Example Employer Pvt. Ltd. Avl Bal Rs. 2,34,000.30."
+        val value = (IciciParser().parse(BankSms(1, "ICICIB", body, received)) as ParseResult.Payment).value
+        assertEquals(Direction.CREDIT, value.direction)
+        assertEquals(14_900_025L, value.amount)
+        assertEquals(LocalDate.parse("2026-04-09"), value.day)
+        assertEquals("Example Employer Pvt. Ltd", value.description)
+        assertEquals(23_400_030L, value.balance)
+    }
+
+    @Test fun salaryAlertWithAccAndTheAvailableBalancePreservesNeftInfo() {
+        val received = Instant.parse("2026-04-10T10:30:00Z").toEpochMilli()
+        val body = "ICICI Bank Acc XX123 is credited with salary of Rs. 1,23,456.78 on 09-Apr-26. " +
+            "Info: NEFT-EXAMPLE001. The Avl Bal Rs. 2,34,567.89."
+        val value = (IciciParser().parse(BankSms(1, "AD-ICICIT-S", body, received)) as ParseResult.Payment).value
+        assertEquals(Direction.CREDIT, value.direction)
+        assertEquals("123", value.account.suffix)
+        assertEquals(12_345_678L, value.amount)
+        assertEquals(LocalDate.parse("2026-04-09"), value.day)
+        assertEquals("NEFT-EXAMPLE001", value.description)
+        assertEquals("NEFT", value.method)
+        assertEquals(23_456_789L, value.balance)
+    }
+
+    @Test fun rupeeFirstDebitKeepsPaisePayeeMethodAndBalanceSeparate() {
+        val received = Instant.parse("2026-04-10T10:30:00Z").toEpochMilli()
+        val body = "Rs. 149.00 successfully debited from ICICI Bank A/c XX1234 towards " +
+            "Example.Store/BILL via UPI on 09-Apr-26. Avl Bal Rs. 999.12."
+        val parsed = (IciciParser().parse(BankSms(1, "AD-ICICIB", body, received)) as ParseResult.Payment).value
+        assertEquals(Direction.DEBIT, parsed.direction)
+        assertEquals(14_900L, parsed.amount)
+        assertEquals("\u20b9149.00", com.example.aftermath.domain.Money.display(parsed.amount))
+        assertEquals(99_912L, parsed.balance)
+        assertEquals("Example.Store/BILL", parsed.description)
+        assertEquals("UPI", parsed.method)
+        assertEquals(LocalDate.parse("2026-04-09"), parsed.day)
+        val explicit = IciciParser().parse(BankSms(1, "AD-ICICIB",
+            body.replace("Example.Store/BILL via UPI", "Example UPI Store via IMPS"), received)) as ParseResult.Payment
+        assertEquals("IMPS", explicit.value.method)
+        assertEquals("Example UPI Store", explicit.value.description)
+    }
+
     @Test fun transfersPreserveBankAccountDirectionAndRailReferenceFromObservedTemplates() {
         val received = Instant.parse("2026-04-10T10:30:00Z").toEpochMilli()
         fun parse(body: String) = IciciParser().parse(BankSms(1, "AD-ICICIB-T", body, received))

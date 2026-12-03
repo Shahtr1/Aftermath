@@ -60,6 +60,10 @@ class SmsIngestor @Inject constructor(
         if (olderOnly && review.parserVersion >= parser.version) return@withTransaction null
         val message = BankSms(sms.providerId, sms.sender, sms.body, sms.receivedAt, sms.sentAt)
         val result = parser.parse(message)
+        if (result == ParseResult.Ignore) {
+            dao.putReview(review.copy(reason = "No confirmed payment", parserVersion = parser.version, status = "IGNORED"))
+            return@withTransaction IngestOutcome.IGNORED
+        }
         val paymentKey = (result as? ParseResult.Payment)?.let { paymentFingerprint(parser.bank, it.value) }
         if (paymentKey != null && dao.tombstoned(paymentKey)) {
             dao.putReview(review.copy(reason = "Previously deleted payment", parserVersion = parser.version, status = "IGNORED"))
@@ -70,7 +74,7 @@ class SmsIngestor @Inject constructor(
 
     private suspend fun applyParse(smsId: Long, parser: BankSmsParser, parsed: ParseResult, receivedAt: Long): IngestOutcome {
         when (parsed) {
-            ParseResult.Ignore -> return review(smsId, parser, "No confirmed payment in this parser version")
+            ParseResult.Ignore -> return IngestOutcome.IGNORED
             is ParseResult.Review -> return review(smsId, parser, parsed.reason)
             is ParseResult.Payment -> {
                 val payment = parsed.value

@@ -4,6 +4,13 @@ The December 3, 2026 local verification run passed 41 JVM tests and 9 instrument
 
 ## Physical-device observations
 
+- Parser version 5 added the ICICI Acc account label and a salary fixture that separates the Info and available-balance fields. The A063 full rescan checked 3,291 records and verified the reported salary format as one NEFT credit with no matching open review. The ledger rose from 1,269 to 1,299 active SMS transactions and the review queue fell from 54 to 16 after 30 imports and eight ignored advance notices.
+
+- Parser version 4 passed 53 JVM tests and 12 instrumented tests. The new fixtures verify exact salary credit, transaction date, payer after Info, and that both negated debit phrases are ignored. The A063 rescan checked 3,291 messages, removed six non-debit notices from review, and left 54 review items. The ledger still contained 1,269 active SMS transactions.
+
+- Parser version 3 passed 48 JVM tests and 11 instrumented tests on the A063. The successful-debit fixture checks that Rs 149.00 is stored as 14,900 paise, displays as 149.00 rupees, and preserves the payee after towards and rail after via. The subscription fixture verifies that a future notice leaves review and a completed debit imports once.
+- The version 3 device rescan checked 3,291 inbox records. The active ledger rose from 1,259 to 1,269 transactions, 19 advance notices were ignored, and the open review count fell from 89 to 60. Full reconciliation produced zero duplicate entries.
+
 - Both SMS permissions were granted in Android's runtime dialog. Aftermath scanned 3,291 messages automatically. The device-local diagnostic exposed redacted templates only. Parser version 2 recognizes the observed ICICI debit-to-recipient UPI and IMPS formats and retries earlier open reviews.
 - The ledger contained 1,259 active SMS transactions and 89 open reviews after the parser update. The same counts were observed after a force-stop, reopening, and a full reconciliation. The completed rescan reported 3,291 scanned messages, 1,348 previously processed messages, and zero new imports.
 - One manual full reconciliation was observed complete within 7.8 seconds of the request, including accessibility UI probe time. This is a single observation on the available inbox, not a large-dataset benchmark.
