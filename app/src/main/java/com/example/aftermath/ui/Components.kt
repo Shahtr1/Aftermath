@@ -155,9 +155,15 @@ fun Metric(label: String, amount: String, help: String? = null) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 38.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, Modifier.weight(1f), color = Muted, style = MaterialTheme.typography.bodyMedium)
-        if (help != null) IconAction(FinanceIcon.Info, "About $label") { open = true }
-        Text(amount, Modifier.weight(.82f), fontWeight = FontWeight.Medium, textAlign = TextAlign.End,
-            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+        Row(
+            modifier = Modifier.weight(if (help == null) .82f else 1f),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (help != null) IconAction(FinanceIcon.Info, "About $label") { open = true }
+            Text(amount, fontWeight = FontWeight.Medium, textAlign = TextAlign.End,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+        }
     }
     if (open && help != null) AlertDialog(onDismissRequest = { open = false }, title = { Text(label) },
         text = { Text(help) }, confirmButton = { TextButton(onClick = { open = false }) { Text("Close") } })
