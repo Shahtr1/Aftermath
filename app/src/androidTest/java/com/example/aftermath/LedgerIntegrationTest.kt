@@ -198,6 +198,57 @@ class LedgerIntegrationTest {
         assertEquals(175_050.toBigInteger(), ledger.dashboard().allowance?.remaining)
     }
 
+    @Test fun legacyUpiReferencesDistinguishSameAmountCreditsAndReversal() = runBlocking {
+        val dao = ledger.dao
+        val first = message(1, "1234", "149.00", "credited", "000000000101")
+        assertEquals(IngestOutcome.IMPORTED, sms.ingest(first))
+        val legacy = ledger.search(EntryFilter()).first().single()
+        dao.updateEntry(legacy.copy(reference = null, parserVersion = 1))
+        val debit = message(2, "1234", "149.00", "debited", "000000000102")
+        assertEquals(IngestOutcome.IMPORTED, sms.ingest(debit))
+        val reversal = message(3, "1234", "149.00", "credited", "000000000102")
+            .let { it.copy(body = it.body + " reversal") }
+        assertEquals(IngestOutcome.IMPORTED, sms.ingest(reversal))
+        assertEquals(IngestOutcome.REVIEW, sms.ingest(first.copy(sender = "ICICIT")))
+        val entries = ledger.search(EntryFilter()).first()
+        assertEquals(2, entries.count { it.direction == Direction.CREDIT })
+        assertEquals(1, entries.count { it.direction == Direction.DEBIT })
+    }
+
+    @Test fun neftReceiptLinksToUniqueDebitAfterOutOfOrderImport() = runBlocking {
+        val dao = ledger.dao
+        val debitBody = "ICICI Bank Acc XX123 debited Rs. 1,234.56 on 10-Apr-26 Info: *NEFT* EXAMPLE."
+        val debit = BankSms(1, "ICICIB", debitBody, moving.millis())
+        val confirmationBody = "ICICI Bank NEFT transaction with reference number AB10000000000001 for Rs. 1,234.56 " +
+            "has been credited to the beneficiary account on 10-04-2026 at 16:00:00."
+        val receipt = BankSms(2, "ICICIB", confirmationBody, debit.receivedAt + 1_800_000)
+        assertEquals(IngestOutcome.REVIEW, sms.ingest(receipt))
+        val review = dao.reviews().first().single()
+        assertEquals(IngestOutcome.IMPORTED, sms.ingest(debit))
+        sms.upgradeOpenReviews(retryPendingNeft = true)
+        val entry = ledger.search(EntryFilter()).first().single()
+        assertEquals("AB10000000000001", entry.reference)
+        assertEquals(123_456L, entry.amount)
+        assertEquals(Direction.DEBIT, entry.direction)
+        assertEquals("RESOLVED", dao.review(review.smsId)?.status)
+        assertEquals(IngestOutcome.DUPLICATE, sms.ingest(receipt.copy(sender = "ICICIT")))
+        assertEquals(1, ledger.search(EntryFilter()).first().size)
+        assertEquals(1, dao.revisions(entry.id).first().size)
+    }
+
+    @Test fun neftReceiptWithTwoPossibleDebitsStaysInReview() = runBlocking {
+        val body = "ICICI Bank Acc XX123 debited Rs. 1,234.56 on 10-Apr-26 Info: *NEFT* EXAMPLE."
+        val debit = BankSms(1, "ICICIB", body, moving.millis())
+        assertEquals(IngestOutcome.IMPORTED, sms.ingest(debit))
+        assertEquals(IngestOutcome.IMPORTED, sms.ingest(debit.copy(providerId = 2, body = body.replace("XX123", "XX456"))))
+        val receipt = BankSms(3, "ICICIB",
+            "ICICI Bank NEFT transaction with reference number AB10000000000002 for Rs. 1,234.56 " +
+                "has been credited to the beneficiary account on 10-04-2026 at 16:00:00.", debit.receivedAt + 1_800_000)
+        assertEquals(IngestOutcome.REVIEW, sms.ingest(receipt))
+        assertEquals(1, ledger.dao.reviews().first().size)
+        assertEquals(2, ledger.search(EntryFilter()).first().size)
+    }
+
     @Test fun ambiguousAmountsMakeExactlyOneFinancialEffectAfterResolution() = runBlocking {
         val ambiguous = BankSms(1, "ICICIB", "Rs 100 debited by INR 200 from A/c XX1234", moving.millis())
         assertEquals(IngestOutcome.REVIEW, sms.ingest(ambiguous))

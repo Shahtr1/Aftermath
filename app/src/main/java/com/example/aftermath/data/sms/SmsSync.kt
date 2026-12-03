@@ -31,9 +31,10 @@ class SmsSync @Inject constructor(
         state = state.copy(status = "Scanning inbox")
         dao.saveSync(state)
         return try {
-            ingestor.upgradeOpenReviews()
+            var importedPayment = false
             inbox.scan(state.cursor) { sms ->
                 val outcome = ingestor.ingest(sms)
+                importedPayment = importedPayment || outcome == IngestOutcome.IMPORTED
                 state = state.copy(
                     cursor = requireNotNull(sms.providerId), scanned = state.scanned + 1,
                     imported = state.imported + if (outcome == IngestOutcome.IMPORTED) 1 else 0,
@@ -42,6 +43,7 @@ class SmsSync @Inject constructor(
                 )
                 if (state.scanned % 25 == 0L) dao.saveSync(state)
             }
+            ingestor.upgradeOpenReviews(retryPendingNeft = full || importedPayment)
             dao.saveSync(state.copy(status = "Up to date", lastSuccess = clock.now()))
             true
         } catch (cancelled: CancellationException) {

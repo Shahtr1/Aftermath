@@ -3,6 +3,8 @@ package com.example.aftermath.data.sms
 import androidx.room.withTransaction
 import com.example.aftermath.core.database.*
 import com.example.aftermath.domain.FinancialClock
+import java.time.Duration
+import org.json.JSONObject
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
@@ -37,27 +39,24 @@ class SmsIngestor @Inject constructor(
         }
     }
 
-    suspend fun retry(id: Long): IngestOutcome? = retry(id, olderOnly = false)
-
-    suspend fun upgradeOpenReviews(): Long {
+    suspend fun upgradeOpenReviews(retryPendingNeft: Boolean = false): Long {
         var after = 0L
         var imported = 0L
         while (true) {
-            val ids = dao.olderOpenReviews(icici.version, after)
+            val ids = dao.retryableReviews(icici.version, after, retryPendingNeft)
             if (ids.isEmpty()) return imported
             for (id in ids) {
-                if (retry(id, olderOnly = true) == IngestOutcome.IMPORTED) imported++
+                if (retry(id) == IngestOutcome.IMPORTED) imported++
             }
             after = ids.last()
         }
     }
 
-    private suspend fun retry(id: Long, olderOnly: Boolean): IngestOutcome? = db.withTransaction {
+    suspend fun retry(id: Long): IngestOutcome? = db.withTransaction {
         val review = dao.review(id)?.takeIf { it.status == "OPEN" } ?: return@withTransaction null
         if (dao.entryBySms(id) != null) return@withTransaction null
         val sms = dao.sms(id) ?: return@withTransaction null
         val parser = parsers.firstOrNull { it.supports(sms.sender) } ?: return@withTransaction null
-        if (olderOnly && review.parserVersion >= parser.version) return@withTransaction null
         val message = BankSms(sms.providerId, sms.sender, sms.body, sms.receivedAt, sms.sentAt)
         val result = parser.parse(message)
         if (result == ParseResult.Ignore) {
@@ -76,6 +75,7 @@ class SmsIngestor @Inject constructor(
         when (parsed) {
             ParseResult.Ignore -> return IngestOutcome.IGNORED
             is ParseResult.Review -> return review(smsId, parser, parsed.reason)
+            is ParseResult.NeftConfirmation -> return matchNeftConfirmation(smsId, parser, parsed, receivedAt)
             is ParseResult.Payment -> {
                 val payment = parsed.value
                 val mask = payment.account
@@ -88,11 +88,13 @@ class SmsIngestor @Inject constructor(
                 val day = payment.day.toEpochDay()
                 val same = dao.sameValue(account, day, payment.amount, payment.direction)
                 if (payment.reference != null) {
-                    val window = java.time.Duration.ofDays(2).toMillis()
-                    if (dao.hasNearbyReference(payment.reference, receivedAt - window, receivedAt + window)) {
+                    val window = Duration.ofDays(2).toMillis()
+                    if (dao.hasNearbyReference(payment.reference, payment.direction, receivedAt - window, receivedAt + window)) {
                         return review(smsId, parser, "Possible duplicate bank reference")
                     }
-                    if (same.any { it.reference == null }) return review(smsId, parser, "Possible duplicate without bank reference")
+                    val references = same.map { referenceOf(it, parser) }
+                    if (payment.reference in references) return review(smsId, parser, "Possible duplicate bank reference")
+                    if (null in references) return review(smsId, parser, "Possible duplicate without bank reference")
                 } else if (same.isNotEmpty()) return review(smsId, parser, "Same-day payment without a distinct reference")
                 val now = clock.now()
                 dao.insertEntry(Entry(accountId = account, smsId = smsId, amount = payment.amount,
@@ -103,6 +105,34 @@ class SmsIngestor @Inject constructor(
                 return IngestOutcome.IMPORTED
             }
         }
+    }
+
+    private suspend fun referenceOf(entry: Entry, parser: BankSmsParser): String? {
+        if (entry.reference != null) return entry.reference
+        val source = entry.smsId?.let { dao.sms(it) } ?: return null
+        val parsed = parser.parse(BankSms(source.providerId, source.sender, source.body, source.receivedAt, source.sentAt))
+        return (parsed as? ParseResult.Payment)?.value?.reference
+    }
+
+    private suspend fun matchNeftConfirmation(
+        smsId: Long, parser: BankSmsParser, confirmation: ParseResult.NeftConfirmation, receivedAt: Long
+    ): IngestOutcome {
+        // A confirmation can only enrich a uniquely matched debit. It never creates another entry.
+        val candidates = dao.neftDebitsForConfirmation(parser.bank, confirmation.amount, confirmation.reference,
+            confirmation.completedOn.toEpochDay(), receivedAt - Duration.ofHours(8).toMillis(), receivedAt)
+        val exact = candidates.filter { it.reference == confirmation.reference }
+        val entry = (exact.ifEmpty { candidates }).singleOrNull()
+            ?: return review(smsId, parser, "Waiting for matching NEFT debit")
+        if (entry.reference == null) {
+            val modifiedAt = maxOf(clock.now(), Math.addExact(entry.modifiedAt, 1))
+            val before = JSONObject().put("amount", entry.amount).put("direction", entry.direction.name)
+                .put("reference", JSONObject.NULL)
+            dao.revise(EntryRevision(entryId = entry.id, changedAt = modifiedAt,
+                action = "NEFT confirmation matched", beforeJson = before.toString()))
+            dao.updateEntry(entry.copy(reference = confirmation.reference, modifiedAt = modifiedAt))
+        }
+        dao.putReview(Review(smsId, "NEFT confirmation matched to debit", parser.version, status = "RESOLVED"))
+        return IngestOutcome.DUPLICATE
     }
 
     private suspend fun review(id: Long, parser: BankSmsParser, reason: String): IngestOutcome {

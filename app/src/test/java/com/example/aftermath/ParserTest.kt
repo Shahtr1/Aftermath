@@ -70,6 +70,16 @@ class ParserTest(private val sender: String, private val body: String, private v
 }
 
 class ParserMetadataTest {
+    @Test fun beneficiaryConfirmationParsesAsNeftReceipt() {
+        val received = Instant.parse("2026-04-10T10:30:00Z").toEpochMilli()
+        val body = "ICICI Bank NEFT transaction with reference number AB10000000000001 for Rs. 1,234.56 " +
+            "has been credited to the beneficiary account on 10-04-2026 at 13:34:45."
+        val actual = IciciParser().parse(BankSms(1, "AD-ICICIB-S", body, received))
+        assertEquals(ParseResult.NeftConfirmation("AB10000000000001", 123_456, LocalDate.parse("2026-04-10")), actual)
+        val invalid = body.replace("13:34:45", "33:34:45")
+        assertTrue(IciciParser().parse(BankSms(1, "AD-ICICIB-S", invalid, received)) is ParseResult.Review)
+    }
+
     @Test fun salaryCreditKeepsAmountDateAndInfoPayerSeparateFromBalance() {
         val received = Instant.parse("2026-04-10T10:30:00Z").toEpochMilli()
         val body = "ICICI Bank Account XX1234 is credited with salary of Rs. 1,49,000.25 on 09-Apr-26. " +

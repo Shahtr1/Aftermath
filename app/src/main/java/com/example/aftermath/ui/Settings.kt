@@ -10,6 +10,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -143,10 +144,10 @@ fun ReviewPage(vm: FinanceViewModel, correct: (Long) -> Unit) {
                 Section(vm, "review.${review.smsId}", review.reason) {
                     OriginalSms(vm, review.smsId)
                     TextButton(onClick = { correct(review.smsId) }) { Text("Correct and confirm") }
-                    Row {
-                        IconAction("↻", "Retry parsing") { vm.action { vm.ingestor.retry(review.smsId) } }
-                        IconAction("⊘", "Ignore message") { vm.action { vm.ledger.ignoreReview(review.smsId, false) } }
-                        IconAction("⌫", "Delete message from Aftermath") { purge = review.smsId }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ReviewAction("↻", "Retry") { vm.action { vm.ingestor.retry(review.smsId) } }
+                        ReviewAction("⊘", "Ignore") { vm.action { vm.ledger.ignoreReview(review.smsId, false) } }
+                        ReviewAction("⌫", "Delete") { purge = review.smsId }
                     }
                 }
             }
@@ -155,6 +156,15 @@ fun ReviewPage(vm: FinanceViewModel, correct: (Long) -> Unit) {
     purge?.let { id ->
         Confirm("Delete this review record?", "The archived copy will be permanently removed from Aftermath.",
             "Delete record", { purge = null }) { vm.action { vm.ledger.ignoreReview(id, true) } }
+    }
+}
+
+@Composable
+private fun ReviewAction(symbol: String, label: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+        Text(symbol, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.width(6.dp))
+        Text(label)
     }
 }
 

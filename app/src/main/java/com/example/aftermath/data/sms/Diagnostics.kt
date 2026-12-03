@@ -17,7 +17,11 @@ class Diagnostics @Inject constructor(private val inbox: Inbox, private val pars
             if (parser.supports(sms.sender)) {
                 val result = parser.parse(sms)
                 if (result != ParseResult.Ignore) {
-                    val status = if (result is ParseResult.Payment) "Parsed" else "Review"
+                    val status = when (result) {
+                        is ParseResult.Payment -> "Parsed"
+                        is ParseResult.NeftConfirmation -> "Transfer confirmation"
+                        else -> "Review"
+                    }
                     val shape = tokens.findAll(sms.body.take(400)).map { match ->
                         val word = match.value.lowercase(java.util.Locale.ROOT)
                         when {

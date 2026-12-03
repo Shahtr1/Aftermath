@@ -4,6 +4,9 @@ The December 3, 2026 local verification run passed 41 JVM tests and 9 instrument
 
 ## Physical-device observations
 
+- Parser version 6 passed 56 JVM tests and 15 instrumented tests. Its regression tests cover UPI credits with legacy missing references, reversal credits that reuse the original debit reference, and unambiguous, ambiguous, and out-of-order NEFT receipt matching. On the A063, the update posted four UPI credits and matched 12 NEFT confirmations to existing debits. A subsequent full rescan checked 3,291 messages and left 1,303 active SMS transactions and zero reviews.
+- The Review Centre displayed visible Retry, Ignore, and Delete labels beside the icons on the A063. Tapping Delete opened its confirmation dialog.
+
 - Parser version 5 added the ICICI Acc account label and a salary fixture that separates the Info and available-balance fields. The A063 full rescan checked 3,291 records and verified the reported salary format as one NEFT credit with no matching open review. The ledger rose from 1,269 to 1,299 active SMS transactions and the review queue fell from 54 to 16 after 30 imports and eight ignored advance notices.
 
 - Parser version 4 passed 53 JVM tests and 12 instrumented tests. The new fixtures verify exact salary credit, transaction date, payer after Info, and that both negated debit phrases are ignored. The A063 rescan checked 3,291 messages, removed six non-debit notices from review, and left 54 review items. The ledger still contained 1,269 active SMS transactions.

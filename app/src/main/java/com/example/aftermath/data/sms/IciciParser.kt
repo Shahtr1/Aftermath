@@ -12,7 +12,7 @@ import javax.inject.Inject
 
 class IciciParser @Inject constructor() : BankSmsParser {
     override val bank = "ICICI"
-    override val version = 5
+    override val version = 6
 
     private val senderPattern = Regex("""(?:[A-Z0-9]{2}-)?(?:ICICIB|ICICIT|ICICBK|ICICI)(?:-[A-Z])?""")
     private val monetaryValue = """([+−-]?\d[\d,]*(?:\.\d+)?)(?![\w,]|\.\d)"""
@@ -42,6 +42,9 @@ class IciciParser @Inject constructor() : BankSmsParser {
         """\b(?:UPI\s*(?:ref(?:erence)?|txn)|(?:UPI|IMPS|NEFT|RTGS)(?=\s*:)|RRN|UTR|(?:txn|transaction)\s*(?:id|no\.?|ref(?:erence)?)|ref(?:erence)?)\s*(?:no\.?\s*)?[:#/-]?\s*([A-Z0-9]{6,35})\b"""
     )
     private val balance = expression("""\b(?:(?:avl\.?|avail\.?|available|updated)\s*)?(?:bal(?:ance)?\.?)\s*(?:is|:)?\s*$money""")
+    private val neftConfirmation = expression(
+        """^\s*ICICI\s+Bank\s+NEFT\s+transaction\s+with\s+reference(?:\s+number)?\s+([A-Z]{2}\d{14})\s+for\s+$money\s+has\s+been\s+credited\s+to\s+the\s+beneficiary\s+account\s+on\s+(\d{2}-\d{2}-\d{4})\s+at\s+(\d{2}:\d{2}(?::\d{2})?)\s*\.?\s*$"""
+    )
     private val pairedDebit = expression(
         """^\s*ICICI\s+Bank\s*,?\s*(?<source>(?:Acct\.?|Acc\.?|Account|A\s*/\s*C)\s*[:#-]?\s*[X*\u2022-]+\s*\d{3,6})\b\s+(?:is\s+|was\s+)?debited\s+(?:for|with|by)\s*:?\s*$money\s+on\s+\d{1,2}[-/](?:\d{1,2}|[A-Z]{3})[-/]\d{2,4}\b[\s.,;:-]+(?<recipient>[^;\r\n]{1,140}?)\s+credited\s*[.;]\s*(?:UPI|IMPS)\s*:\s*\d{6,35}(?!\w)"""
     )
@@ -67,6 +70,17 @@ class IciciParser @Inject constructor() : BankSmsParser {
         if (!supports(message.sender)) return ParseResult.Ignore
         val body = message.body
         if (rejected.containsMatchIn(body)) return ParseResult.Ignore
+        neftConfirmation.matchEntire(body)?.let { confirmation ->
+            val amount = Money.parse(confirmation.groupValues[2])?.takeIf { it > 0 }
+                ?: return ParseResult.Review("Invalid NEFT confirmation amount")
+            val day = parseDate(confirmation.groupValues[3])
+                ?: return ParseResult.Review("Invalid NEFT confirmation date")
+            val received = Instant.ofEpochMilli(message.receivedAt).atZone(financialZone).toLocalDate()
+            if (day > received || parseTime(confirmation.groupValues[4], "") == null) {
+                return ParseResult.Review("Invalid NEFT confirmation date or time")
+            }
+            return ParseResult.NeftConfirmation(confirmation.groupValues[1].uppercase(Locale.ROOT), amount, day)
+        }
         val directions = generic.findAll(body).map { direction(it.groupValues[1]) }.toSet()
         if (!anyMoney.containsMatchIn(body)) {
             return if (directions.isEmpty()) ParseResult.Ignore else ParseResult.Review("Transaction amount unavailable")

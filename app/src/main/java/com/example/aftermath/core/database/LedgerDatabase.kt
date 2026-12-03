@@ -31,8 +31,15 @@ interface LedgerDao {
     @Query("SELECT * FROM entries WHERE id = :id") suspend fun entry(id: Long): Entry?
     @Query("SELECT * FROM entries WHERE id = :id") fun watchEntry(id: Long): Flow<Entry?>
     @Query("SELECT * FROM entries WHERE smsId = :id") suspend fun entryBySms(id: Long): Entry?
-    @Query("SELECT EXISTS(SELECT 1 FROM entries e JOIN sms s ON s.id = e.smsId WHERE e.reference = :reference AND s.receivedAt BETWEEN :from AND :until)")
-    suspend fun hasNearbyReference(reference: String, from: Long, until: Long): Boolean
+    @Query("SELECT EXISTS(SELECT 1 FROM entries e JOIN sms s ON s.id = e.smsId WHERE e.reference = :reference AND (e.direction = :direction OR e.edited = 1) AND s.receivedAt BETWEEN :from AND :until)")
+    suspend fun hasNearbyReference(reference: String, direction: com.example.aftermath.domain.Direction, from: Long, until: Long): Boolean
+    @Query("""
+        SELECT e.* FROM entries e JOIN accounts a ON a.id = e.accountId JOIN sms s ON s.id = e.smsId
+        WHERE a.bank = :bank AND e.direction = 'DEBIT' AND e.method = 'NEFT' AND e.amount = :amount
+        AND (e.reference = :reference OR (e.reference IS NULL AND e.edited = 0 AND e.day = :day
+             AND s.receivedAt BETWEEN :from AND :until))
+    """)
+    suspend fun neftDebitsForConfirmation(bank: String, amount: Long, reference: String, day: Long, from: Long, until: Long): List<Entry>
     @Query("SELECT * FROM entries WHERE accountId = :account AND day = :day AND amount = :amount AND direction = :direction AND smsId IS NOT NULL")
     suspend fun sameValue(account: Long, day: Long, amount: Long, direction: com.example.aftermath.domain.Direction): List<Entry>
     @Query("SELECT * FROM entries WHERE accountId = :account AND included = 1 AND deletedAt IS NULL AND day BETWEEN :first AND :last")
@@ -58,8 +65,12 @@ interface LedgerDao {
     @Query("SELECT * FROM review WHERE smsId = :id") suspend fun review(id: Long): Review?
     @Query("SELECT * FROM review WHERE status = 'OPEN' ORDER BY smsId DESC") fun reviews(): Flow<List<Review>>
     @Query("SELECT COUNT(*) FROM review WHERE status = 'OPEN'") suspend fun reviewCount(): Int
-    @Query("SELECT smsId FROM review WHERE status = 'OPEN' AND parserVersion < :version AND smsId > :after ORDER BY smsId LIMIT 100")
-    suspend fun olderOpenReviews(version: Int, after: Long): List<Long>
+    @Query("""
+        SELECT smsId FROM review WHERE status = 'OPEN' AND smsId > :after
+        AND (parserVersion < :version OR (:retryPendingNeft AND reason = 'Waiting for matching NEFT debit'))
+        ORDER BY smsId LIMIT 100
+    """)
+    suspend fun retryableReviews(version: Int, after: Long, retryPendingNeft: Boolean): List<Long>
     @Query("SELECT COUNT(*) FROM entries WHERE smsId IS NOT NULL AND deletedAt IS NULL")
     fun activeSmsCount(): Flow<Int>
     @Query("SELECT EXISTS(SELECT 1 FROM tombstones WHERE fingerprint = :key)") suspend fun tombstoned(key: String): Boolean

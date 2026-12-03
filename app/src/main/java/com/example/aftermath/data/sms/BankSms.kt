@@ -14,6 +14,7 @@ sealed interface ParseResult {
     data object Ignore : ParseResult
     data class Review(val reason: String) : ParseResult
     data class Payment(val value: ParsedPayment) : ParseResult
+    data class NeftConfirmation(val reference: String, val amount: Long, val completedOn: LocalDate) : ParseResult
 }
 interface BankSmsParser {
     val bank: String
