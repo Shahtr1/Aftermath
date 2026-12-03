@@ -4,6 +4,9 @@ The December 3, 2026 local verification run passed 41 JVM tests and 9 instrument
 
 ## Physical-device observations
 
+- The dashboard gauge, Insights summary, and Sunday-first heat map were checked on the A063. November showed 30 accessible day tiles and four occupied background shades, and selecting another tile updated the details. Synchronization details and transaction filters were left collapsed. The existing launcher widget showed the new Budget Health page, scale, and percentages.
+- The UI update passed 59 JVM tests and 15 instrumented tests. New tests cover budget pace, the Insights spending comparisons and projection, and persistence of both collapsed accordions.
+
 - Parser version 6 passed 56 JVM tests and 15 instrumented tests. Its regression tests cover UPI credits with legacy missing references, reversal credits that reuse the original debit reference, and unambiguous, ambiguous, and out-of-order NEFT receipt matching. On the A063, the update posted four UPI credits and matched 12 NEFT confirmations to existing debits. A subsequent full rescan checked 3,291 messages and left 1,303 active SMS transactions and zero reviews.
 - The Review Centre displayed visible Retry, Ignore, and Delete labels beside the icons on the A063. Tapping Delete opened its confirmation dialog.
 
@@ -33,7 +36,7 @@ The December 3, 2026 local verification run passed 41 JVM tests and 9 instrument
 | Backup encryption and CSV | `BackupTest` checks authenticated round-trip, corruption, wrong password, randomized ciphertext and formula escaping |
 | Backup ledger round trip | `BackupIntegrationTest.archiveRestoresCorrectionsAndDeletionAndInvalidPasswordPreservesLedger` uses Room and isolated DataStore and verifies a wrong password leaves the ledger intact |
 | At-rest ledger | `EncryptedDatabaseTest.fileBackedLedgerReopensAndItsHeaderIsEncrypted` exercises SQLCipher, Keystore, persistence and the encrypted file header |
-| Compose | `NavigationTest.homeShowsAvailableAmountAndSearchFiltersBeginCollapsed` exercises initial routes and filter expansion |
+| Compose | `NavigationTest.homeShowsAllowanceAndTheTwoSectionsBeginCollapsed` exercises initial routes and filter expansion |
 
 ## Outstanding verification
 

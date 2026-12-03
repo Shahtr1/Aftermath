@@ -9,6 +9,7 @@ import com.example.aftermath.data.Ledger
 import com.example.aftermath.data.sms.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
@@ -39,6 +40,16 @@ class FinanceViewModel @Inject constructor(
 
     fun refresh() { refresh.update { it + 1 } }
     fun sync(full: Boolean = false) { SyncSchedule.request(context, full); refresh() }
+
+    fun setSectionExpanded(key: String, expanded: Boolean) {
+        viewModelScope.launch {
+            try {
+                preferences.set("section.$key", expanded)
+            } catch (_: IOException) {
+                error.value = "Could not save the display preference."
+            }
+        }
+    }
 
     fun action(after: () -> Unit = {}, block: suspend () -> Unit) {
         if (busy.value) return

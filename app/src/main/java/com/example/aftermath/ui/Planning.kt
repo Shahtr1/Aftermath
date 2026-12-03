@@ -1,22 +1,35 @@
 package com.example.aftermath.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.clickable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.aftermath.data.*
 import com.example.aftermath.domain.*
 import com.example.aftermath.feature.FinanceViewModel
+import com.example.aftermath.ui.theme.Ink
+import com.example.aftermath.ui.theme.Line
 import com.example.aftermath.ui.theme.Muted
+import java.math.BigInteger
+import java.time.DayOfWeek
+import java.time.format.TextStyle
+import java.util.Locale
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlinx.coroutines.Dispatchers
@@ -99,16 +112,21 @@ private fun rememberInsights(vm: FinanceViewModel, dashboard: Dashboard?): Insig
     val history by remember(account) {
         if (account == null) flowOf(emptyList()) else vm.ledger.observeAnalytics(account)
     }.collectAsStateWithLifecycle(emptyList())
-    val summary by produceState<InsightSummary?>(null, dashboard?.allowance, dashboard?.day, history) {
-        value = withContext(Dispatchers.Default) { Insights.summarize(history, dashboard?.day ?: vm.ledger.today(), dashboard?.allowance) }
+    val summary by produceState<InsightSummary?>(null, dashboard?.allowance, dashboard?.day, dashboard?.config?.recurring, history) {
+        value = withContext(Dispatchers.Default) {
+            Insights.summarize(history, dashboard?.day ?: vm.ledger.today(), dashboard?.allowance, dashboard?.config?.recurring)
+        }
     }
     return summary
 }
 
 @Composable
 fun ForecastBlock(vm: FinanceViewModel, dashboard: Dashboard?) {
-    val summary = rememberInsights(vm, dashboard)
-    val forecast = summary?.forecast
+    ForecastDetails(rememberInsights(vm, dashboard)?.forecast)
+}
+
+@Composable
+private fun ForecastDetails(forecast: Forecast?) {
     if (forecast == null) Empty("Insufficient current-month history for a forecast")
     else {
         Metric("Estimated month-end debits", Money.display(forecast.debits),
@@ -121,9 +139,19 @@ fun ForecastBlock(vm: FinanceViewModel, dashboard: Dashboard?) {
 @Composable
 fun InsightsPage(vm: FinanceViewModel, dashboard: Dashboard?) {
     val summary = rememberInsights(vm, dashboard)
+    val account = dashboard?.config?.accountId
+    val today = dashboard?.day ?: vm.ledger.today()
+    val observed by remember(account, today) {
+        if (account == null) flowOf(emptyList()) else vm.ledger.dao.watchObservedCharges(account, today.toEpochDay())
+    }.collectAsStateWithLifecycle(emptyList())
+    val recurring by produceState(emptyList(), observed) {
+        value = withContext(Dispatchers.Default) { Insights.recurringCharges(observed) }
+    }
+    val recurringTotal = remember(recurring, today) { Insights.recentRecurringTotal(recurring, today) }
     Page {
-        Section(vm, "insight.forecast", "Month-end forecast", true) { ForecastBlock(vm, dashboard) }
-        Section(vm, "insight.months", "Monthly activity", true) {
+        FinancialInsightsPanel(summary, recurringTotal, today, account != null)
+        Section(vm, "insight.forecast", "Month-end forecast", true) { ForecastDetails(summary?.forecast) }
+        Section(vm, "insight.months", "Monthly activity") {
             if (summary?.months.isNullOrEmpty()) Empty("No available spending account history")
             summary?.months?.forEach { month ->
                 Text(month.month.format(monthFormat), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 14.dp))
@@ -145,16 +173,8 @@ fun InsightsPage(vm: FinanceViewModel, dashboard: Dashboard?) {
             }
         }
         Section(vm, "insight.recurring", "Possible recurring debits") {
-            val account = dashboard?.config?.accountId
-            val today = dashboard?.day ?: vm.ledger.today()
-            val observed by remember(account, today) {
-                if (account == null) flowOf(emptyList()) else vm.ledger.dao.watchObservedCharges(account, today.toEpochDay())
-            }.collectAsStateWithLifecycle(emptyList())
-            val patterns by produceState(emptyList(), observed) {
-                value = withContext(Dispatchers.Default) { Insights.recurringCharges(observed) }
-            }
-            if (patterns.isEmpty()) Empty("No monthly payment patterns found")
-            patterns.forEach { charge ->
+            if (recurring.isEmpty()) Empty("No monthly payment patterns found")
+            recurring.take(12).forEach { charge ->
                 Metric(charge.description, Money.display(charge.amount),
                     "One included debit with the same description and amount was observed in each of at least three consecutive months.")
                 Text("Last observed ${charge.lastObserved.format(dateFormat)}", color = Muted)
@@ -177,6 +197,76 @@ fun InsightsPage(vm: FinanceViewModel, dashboard: Dashboard?) {
 }
 
 @Composable
+private fun FinancialInsightsPanel(
+    summary: InsightSummary?, recurringTotal: BigInteger?, today: LocalDate, hasAccount: Boolean
+) {
+    val previousMonth = YearMonth.from(today).minusMonths(1)
+    val monthChange = summary?.monthChangePercent
+    val trend = when (monthChange?.signum()) {
+        -1 -> "Spending is decreasing"
+        1 -> "Spending is increasing"
+        0 -> "Spending is steady"
+        else -> "Spending trend"
+    }
+    val comparisonMonths = "${previousMonth.format(monthFormat)} vs ${previousMonth.minusMonths(1).format(monthFormat)}"
+    val trendDetail = monthChange?.let {
+        when (it.signum()) {
+            -1 -> "${it.abs()}% lower recorded spending. $comparisonMonths."
+            1 -> "$it% higher recorded spending. $comparisonMonths."
+            else -> "Recorded spending was within 1%. $comparisonMonths."
+        }
+    } ?: "Two completed months with broad observed activity are needed."
+    val weekendDetail = summary?.weekendChangePercent?.let {
+        when (it.signum()) {
+            -1 -> "${it.abs()}% lower spending per observed weekend day than weekday."
+            1 -> "$it% higher spending per observed weekend day than weekday."
+            else -> "Recorded spending per observed weekend day and weekday was within 1%."
+        }
+    } ?: "More observed weekend and weekday activity is needed."
+    val projection = summary?.sixMonthBudgetBalance
+    val projectedDebits = summary?.projectedDebits?.get(6)
+    val projectionDetail = when {
+        projection == null && projectedDebits != null -> "${Money.display(projectedDebits)} in estimated spending over six months."
+        projection == null -> "Six months with broad observed activity are needed."
+        projection.signum() < 0 -> "${Money.display(projection.abs())} in potential budget overspend over six months, excluding credits."
+        else -> "${Money.display(projection)} in potential unused budget over six months, excluding credits."
+    }
+    FinancialPanel {
+        Text("Financial insights", style = MaterialTheme.typography.titleLarge)
+        if (!hasAccount) {
+            Empty("Choose a spending account to see its financial insights.")
+        } else {
+            InsightRow(when (monthChange?.signum()) { -1 -> "↘"; 1 -> "↗"; else -> "→" }, trend, trendDetail)
+            InsightRow("▦", "Weekend spending", weekendDetail)
+            InsightRow("↻", "Recurring expenses", recurringTotal?.let {
+                "${Money.display(it)} in likely monthly payments, based on recent recurring debits."
+            } ?: "No recent monthly payment patterns found.")
+            InsightRow("◎", "Recommended budget", summary?.estimatedBudget?.let {
+                "${Money.display(it)} based on the median spending of recent months."
+            } ?: "At least three months with broad observed activity are needed.")
+            InsightRow("↗", "Six-month projection", projectionDetail)
+        }
+    }
+}
+
+@Composable
+private fun InsightRow(symbol: String, title: String, detail: String) {
+    HorizontalDivider(Modifier.padding(top = 13.dp), color = Line)
+    Row(Modifier.padding(top = 13.dp), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+        Text(symbol, Modifier.width(22.dp).clearAndSetSemantics {}, color = Muted,
+            style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(detail, color = Muted, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+private val heatColors = listOf(
+    Color(0xFF252A31), Color(0xFF324256), Color(0xFF465A73), Color(0xFF576F8E), Color(0xFF91A9C6)
+)
+
+@Composable
 fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
     val now = YearMonth.from(vm.ledger.today())
     var key by rememberSaveable { mutableStateOf(now.toString()) }
@@ -184,50 +274,97 @@ fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
     var day by rememberSaveable { mutableIntStateOf(vm.ledger.today().dayOfMonth) }
     val filter = remember(month) { EntryFilter(from = month.atDay(1), until = month.atEndOfMonth(), limit = -1) }
     val entries by remember(filter) { vm.ledger.search(filter) }.collectAsStateWithLifecycle(emptyList())
-    val groups = remember(entries) { entries.groupBy { LocalDate.ofEpochDay(it.day).dayOfMonth } }
-    val totals by produceState(emptyMap(), entries) {
-        value = withContext(Dispatchers.Default) { dailyTotals(entries).associateBy { it.day.dayOfMonth } }
+    val groups = remember(entries, month) {
+        entries.filter { YearMonth.from(LocalDate.ofEpochDay(it.day)) == month }
+            .groupBy { LocalDate.ofEpochDay(it.day).dayOfMonth }
+    }
+    val totals by produceState(emptyMap(), entries, month) {
+        value = withContext(Dispatchers.Default) {
+            dailyTotals(entries).filter { YearMonth.from(it.day) == month }.associateBy { it.day.dayOfMonth }
+        }
     }
     val peak = totals.values.maxOfOrNull { it.debits }?.takeIf { it.signum() > 0 }
-    val offset = month.atDay(1).dayOfWeek.value - 1
+    val offset = month.atDay(1).dayOfWeek.value % 7
+    val selectedDate = month.atDay(day.coerceAtMost(month.lengthOfMonth()))
+    fun selectMonth(value: YearMonth) {
+        key = value.toString()
+        day = if (value == now) vm.ledger.today().dayOfMonth else 1
+    }
     Page {
-        MonthControls(month, now) { key = it.toString(); day = if (it == now) vm.ledger.today().dayOfMonth else 1 }
-        Row(Modifier.fillMaxWidth()) { listOf("M","T","W","T","F","S","S").forEach { Text(it, Modifier.weight(1f), color = Muted) } }
-        val weeks = (offset + month.lengthOfMonth() + 6) / 7
-        repeat(weeks) { week ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                repeat(7) { column ->
-                    val number = week * 7 + column - offset + 1
-                    if (number !in 1..month.lengthOfMonth()) Spacer(Modifier.weight(1f))
-                    else {
-                        val total = totals[number]
-                        val intensity = if (peak == null || total == null) 0 else
-                            ((total.debits * 4.toBigInteger() + peak - java.math.BigInteger.ONE) / peak).toInt()
-                        val summary = if (total == null) "No observed transactions" else
-                            "${total.count} transactions, ${Money.display(total.debits)} debits"
-                        Surface(color = if (day == number) MaterialTheme.colorScheme.secondaryContainer
-                            else MaterialTheme.colorScheme.surface.copy(alpha = .15f + intensity * .2f),
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable { day = number }
-                                .semantics { contentDescription = "$number, $summary" }) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(number.toString())
-                                    Text(if (total == null) "·" else if (intensity == 0) "+" else "▏".repeat(intensity),
-                                        style = MaterialTheme.typography.labelSmall, color = Muted)
+        FinancialPanel {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconAction("‹", "Previous month") { selectMonth(month.minusMonths(1)) }
+                Text(month.format(monthFormat), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center)
+                IconAction("›", "Next month", month < now) { selectMonth(month.plusMonths(1)) }
+            }
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                val days = listOf(DayOfWeek.SUNDAY) + DayOfWeek.entries.take(6)
+                days.forEach { weekday ->
+                    Text(weekday.getDisplayName(TextStyle.NARROW, Locale.ENGLISH),
+                        Modifier.weight(1f).semantics { contentDescription = weekday.getDisplayName(TextStyle.FULL, Locale.ENGLISH) },
+                        color = Muted, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val tileHeight = ((maxWidth - 24.dp) / 7).coerceIn(44.dp, 78.dp)
+                val weeks = (offset + month.lengthOfMonth() + 6) / 7
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    repeat(weeks) { week ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            repeat(7) { column ->
+                                val number = week * 7 + column - offset + 1
+                                if (number !in 1..month.lengthOfMonth()) Spacer(Modifier.weight(1f).height(tileHeight))
+                                else {
+                                    val total = totals[number]
+                                    val level = if (peak == null || total == null) 0 else
+                                        ((total.debits * 4.toBigInteger() + peak - BigInteger.ONE) / peak).toInt().coerceIn(0, 4)
+                                    val summary = if (total == null) "No observed transactions" else
+                                        "${total.count} transactions, ${Money.display(total.debits)} in debits"
+                                    val isSelected = number == selectedDate.dayOfMonth
+                                    Surface(
+                                        onClick = { day = number },
+                                        modifier = Modifier.weight(1f).height(tileHeight).semantics {
+                                            contentDescription = "${month.atDay(number).format(dateFormat)}, $summary"
+                                            selected = isSelected
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = heatColors[level],
+                                        contentColor = if (level == heatColors.lastIndex) Ink else MaterialTheme.colorScheme.onSurface,
+                                        border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(number.toString(), Modifier.clearAndSetSemantics {},
+                                                style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Low spending", color = Muted, style = MaterialTheme.typography.labelSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    heatColors.forEach { color -> Box(Modifier.size(8.dp).background(color, CircleShape)) }
+                }
+                Text("High spending", color = Muted, style = MaterialTheme.typography.labelSmall)
+            }
+            HorizontalDivider(color = Line)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(selectedDate.format(dateFormat), Modifier.weight(1f).padding(top = 10.dp, bottom = 4.dp),
+                    style = MaterialTheme.typography.titleMedium)
+                if (month != now) IconAction("↺", "Current month") { selectMonth(now) }
+            }
+            totals[selectedDate.dayOfMonth]?.let {
+                Metric("Debits", Money.display(it.debits))
+                Metric("Credits", Money.display(it.credits))
+                Metric("Net spending", Money.display(it.net))
+                Metric("Transactions", it.count.toString())
+            } ?: Empty("No transactions observed on this date")
         }
-        Text(month.atDay(day.coerceAtMost(month.lengthOfMonth())).format(dateFormat), style = MaterialTheme.typography.titleLarge)
-        totals[day]?.let {
-            Metric("Debits", Money.display(it.debits)); Metric("Credits", Money.display(it.credits))
-            Metric("Net spending", Money.display(it.net)); Metric("Transactions", it.count.toString())
-        }
-        if (groups[day].isNullOrEmpty()) Empty("No transactions observed on this date")
-        groups[day]?.forEach { EntryRow(it) { open(it.id) } }
+        groups[selectedDate.dayOfMonth]?.forEach { EntryRow(it) { open(it.id) } }
     }
 }

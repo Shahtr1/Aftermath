@@ -59,7 +59,41 @@ data class Allowance(
     val daysLeft: Int
 )
 
+enum class BudgetPace { ON_TRACK, CAUTION, EXHAUSTED, OVERSPENDING }
+
+data class BudgetHealth(
+    val pace: BudgetPace,
+    val elapsedPercent: Int,
+    val consumedPercent: BigInteger,
+    val marker: Int
+)
+
 object BudgetEngine {
+    fun health(budget: Long?, allowance: Allowance?, today: LocalDate): BudgetHealth? {
+        if (budget == null || budget <= 0 || allowance == null) return null
+        val starting = budget.toBigInteger()
+        val used = (starting - allowance.remaining).max(BigInteger.ZERO)
+        val days = today.lengthOfMonth().toBigInteger()
+        val elapsed = today.dayOfMonth.toBigInteger()
+        val planned = starting * elapsed
+        val actual = used * days
+        val full = starting * days
+        val pace = when {
+            allowance.remaining.signum() < 0 -> BudgetPace.OVERSPENDING
+            allowance.remaining.signum() == 0 -> BudgetPace.EXHAUSTED
+            actual <= planned -> BudgetPace.ON_TRACK
+            else -> BudgetPace.CAUTION
+        }
+        val marker = when (pace) {
+            BudgetPace.ON_TRACK -> (actual * 40.toBigInteger() / planned).toInt()
+            BudgetPace.CAUTION -> 40 + ((actual - planned) * 30.toBigInteger() / (full - planned)).toInt()
+            BudgetPace.EXHAUSTED -> 70
+            BudgetPace.OVERSPENDING -> 70 + ((actual - full) * 30.toBigInteger() / full).min(30.toBigInteger()).toInt()
+        }
+        return BudgetHealth(pace, today.dayOfMonth * 100 / today.lengthOfMonth(),
+            used * 100.toBigInteger() / starting, marker)
+    }
+
     fun calculate(
         budget: Long, nextRecurring: Long?, today: LocalDate, days: Iterable<DailyTotals>
     ): Allowance {

@@ -90,7 +90,7 @@ fun Transactions(vm: FinanceViewModel, deleted: Boolean, open: (Long) -> Unit,
         LazyColumn(Modifier.weight(1f)) {
             item {
                 if (!deleted) MonthControls(month, now) { monthKey = it.toString(); range = true; first = ""; last = "" }
-                Section(vm, if (deleted) "deleted.filters" else "search.filters", "Search filters",
+                Section(vm, if (deleted) "deleted.filters" else "search.filters", "Search filters", default = false,
                     summary = "$applied active") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

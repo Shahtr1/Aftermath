@@ -145,20 +145,22 @@ private fun Home(vm: FinanceViewModel, dashboard: Dashboard?, grant: () -> Unit,
     val sync by vm.sync.collectAsStateWithLifecycle()
     Page {
         Text((dashboard?.day ?: vm.ledger.today()).format(dateFormat), color = Muted)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Available to spend today", style = MaterialTheme.typography.titleMedium)
-            var info by remember { mutableStateOf(false) }
-            IconAction("?", "About today’s allowance") { info = true }
-            if (info) AlertDialog(onDismissRequest = { info = false }, title = { Text("Today’s allowance") },
-                text = { Text("Aftermath divides the budget available at the start of today, including today’s credits, by the calendar days left. Today’s debits reduce your share immediately.") },
-                confirmButton = { TextButton(onClick = { info = false }) { Text("Close") } })
-        }
         val amount = dashboard?.allowance
-        Text(amount?.availableToday?.let(Money::display) ?: "—", style = MaterialTheme.typography.displayLarge)
-        if (amount != null) {
-            Metric("Spent today", Money.display(amount.todayDebits))
-            Metric("Tomorrow’s estimate", amount.tomorrow?.let(Money::display) ?: "—")
-            if (amount.remainingToday.signum() < 0) Text("Today’s deficit  ${Money.display(amount.remainingToday)}", color = Signal)
+        FinancialPanel {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text("Available to spend today", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                var info by remember { mutableStateOf(false) }
+                IconAction("?", "About today’s allowance") { info = true }
+                if (info) AlertDialog(onDismissRequest = { info = false }, title = { Text("Today’s allowance") },
+                    text = { Text("Aftermath adds today’s credits to the budget at the start of today, divides it by the days left, then subtracts today’s debits. The dots show the portion of today’s allocation still available.") },
+                    confirmButton = { TextButton(onClick = { info = false }) { Text("Close") } })
+            }
+            AllowanceGauge(amount)
+            if (amount != null) {
+                HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Line)
+                Metric("Tomorrow’s estimate", amount.tomorrow?.let(Money::display) ?: "—")
+                if (amount.remainingToday.signum() < 0) Text("Today’s deficit  ${Money.display(amount.remainingToday)}", color = Signal)
+            }
         }
         if (!vm.inbox.canRead() || !vm.inbox.canReceive()) {
             Text("Allow SMS access to automatically import ICICI transactions.", color = Muted)

@@ -14,7 +14,8 @@ data class InsightSummary(
     val highest: DailyTotals?, val lowest: DailyTotals?, val weekday: Map<DayOfWeek, BigInteger>,
     val forecast: Forecast?, val unusual: List<DailyTotals>,
     val estimatedBudget: BigInteger?, val projectedDebits: Map<Int, BigInteger>,
-    val averageObservedMonth: BigInteger?
+    val averageObservedMonth: BigInteger?, val monthChangePercent: BigInteger?,
+    val weekendChangePercent: BigInteger?, val sixMonthBudgetBalance: BigInteger?
 )
 
 data class ObservedCharge(val description: String, val day: Long, val amount: Long)
@@ -41,10 +42,18 @@ object Insights {
                 if (current.size >= 3 && current.size >= best.size) best = current.toList()
             }
             best.lastOrNull()?.let { RecurringCharge(it.description, it.amount, LocalDate.ofEpochDay(it.day), best.size) }
-        }.sortedByDescending { it.lastObserved }.take(12)
+        }.sortedByDescending { it.lastObserved }
     }
 
-    fun summarize(days: List<DailyTotals>, today: LocalDate, allowance: Allowance?): InsightSummary {
+    fun recentRecurringTotal(charges: List<RecurringCharge>, today: LocalDate): BigInteger? {
+        val previousMonth = YearMonth.from(today).minusMonths(1)
+        val recent = charges.filter { YearMonth.from(it.lastObserved) >= previousMonth }
+        return recent.takeIf { it.isNotEmpty() }?.fold(BigInteger.ZERO) { total, charge -> total + charge.amount.toBigInteger() }
+    }
+
+    fun summarize(
+        days: List<DailyTotals>, today: LocalDate, allowance: Allowance?, recurringBudget: Long? = null
+    ): InsightSummary {
         val grouped = days.groupBy { YearMonth.from(it.day) }
         val months = grouped.map { (month, totals) ->
             MonthRecord(month, sum(totals.map { it.debits }), sum(totals.map { it.credits }), totals.sumOf { it.count })
@@ -79,21 +88,39 @@ object Insights {
                 val observed = grouped[month] ?: return@buildList
                 if (observed.size < 7 || observed.minOf { it.day.dayOfMonth } > 3 ||
                     observed.maxOf { it.day.dayOfMonth } < month.lengthOfMonth() - 2) return@buildList
-                add(requireNotNull(observedMonths[month]).debits)
+                add(requireNotNull(observedMonths[month]))
                 month = month.minusMonths(1)
             }
         }
         val monthlyAverage = months.takeIf { it.isNotEmpty() }?.let {
             sum(it.map(MonthRecord::debits)) / it.size.toBigInteger()
         }
-        val recommendation = recent.takeIf { it.size >= 3 }?.sorted()?.let {
+        val recentDebits = recent.map(MonthRecord::debits)
+        val recommendation = recentDebits.takeIf { it.size >= 3 }?.sorted()?.let {
             if (it.size % 2 == 0) (it[it.size / 2 - 1] + it[it.size / 2]) / 2.toBigInteger()
             else it[it.size / 2]
         }
-        val projection = listOf(3, 6, 12).filter { it <= recent.size }.associateWith { sum(recent.take(it)) }
+        val projection = listOf(3, 6, 12).filter { it <= recentDebits.size }
+            .associateWith { sum(recentDebits.take(it)) }
+        val monthChange = if (recentDebits.size >= 2) percentChange(recentDebits[0], recentDebits[1]) else null
+        val (weekends, weekdays) = days.partition {
+            it.day.dayOfWeek == DayOfWeek.SATURDAY || it.day.dayOfWeek == DayOfWeek.SUNDAY
+        }
+        val weekendChange = if (weekends.size >= 2 && weekdays.size >= 5) {
+            val weekendTotal = sum(weekends.map { it.debits }) * weekdays.size.toBigInteger()
+            val weekdayTotal = sum(weekdays.map { it.debits }) * weekends.size.toBigInteger()
+            percentChange(weekendTotal, weekdayTotal)
+        } else null
+        val sixMonthBalance = projection[6]?.let { projected ->
+            recurringBudget?.let { it.toBigInteger() * 6.toBigInteger() - projected }
+        }
         return InsightSummary(months, average, spending.maxByOrNull { it.debits },
-            spending.minByOrNull { it.debits }, weekday, forecast, unusual, recommendation, projection, monthlyAverage)
+            spending.minByOrNull { it.debits }, weekday, forecast, unusual, recommendation, projection, monthlyAverage,
+            monthChange, weekendChange, sixMonthBalance)
     }
+
+    private fun percentChange(value: BigInteger, baseline: BigInteger): BigInteger? =
+        if (baseline.signum() <= 0) null else (value - baseline) * 100.toBigInteger() / baseline
 
     private fun sum(values: List<BigInteger>) = values.fold(BigInteger.ZERO, BigInteger::add)
 }

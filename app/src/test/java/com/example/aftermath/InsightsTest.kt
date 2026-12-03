@@ -25,6 +25,34 @@ class InsightsTest {
         assertEquals(LocalDate.parse("2026-03-30"), recurring.lastObserved)
     }
 
+    @Test fun overviewUsesCompletedMonthsAndRecurringBudget() {
+        val observations = (1..6).flatMap { month ->
+            val dates = listOf(1, 5, 9, 14, 18, 22, java.time.YearMonth.of(2026, month).lengthOfMonth())
+            dates.map { date ->
+                val debit = if (month == 5) 2_000 else 1_000
+                DailyTotals(LocalDate.of(2026, month, date), debit.toBigInteger(), BigInteger.ZERO, 1)
+            }
+        }
+        val today = LocalDate.of(2026, 7, 2)
+        val summary = Insights.summarize(observations, today, null, recurringBudget = 10_000)
+        assertEquals((-50).toBigInteger(), summary.monthChangePercent)
+        assertEquals(49_000.toBigInteger(), summary.projectedDebits[6])
+        assertEquals(11_000.toBigInteger(), summary.sixMonthBudgetBalance)
+        assertNull(Insights.summarize(observations, today, null).sixMonthBudgetBalance)
+        assertNull(Insights.summarize(observations.dropLast(7), today, null, recurringBudget = 10_000).monthChangePercent)
+    }
+
+    @Test fun weekendComparisonUsesAveragePerObservedDay() {
+        val monday = LocalDate.parse("2026-06-01")
+        val observations = (0L..6).map { offset ->
+            val debit = if (offset >= 5) 1_500 else 1_000
+            DailyTotals(monday.plusDays(offset), debit.toBigInteger(), BigInteger.ZERO, 1)
+        }
+        val today = monday.plusDays(6)
+        assertEquals(50.toBigInteger(), Insights.summarize(observations, today, null).weekendChangePercent)
+        assertNull(Insights.summarize(observations.dropLast(1), today, null).weekendChangePercent)
+    }
+
     @Test fun forecastingRequiresEvidenceAndPreservesActualCredits() {
         val today = LocalDate.of(2026, 4, 10)
         val observations = listOf(day(1, 25_000), day(5, 25_000, 20_000), day(10, 50_000))

@@ -3,6 +3,10 @@ package com.example.aftermath.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -15,12 +19,74 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import com.example.aftermath.domain.Allowance
+import com.example.aftermath.domain.Money
 import com.example.aftermath.feature.FinanceViewModel
 import com.example.aftermath.ui.theme.Line
 import com.example.aftermath.ui.theme.Muted
+
+@Composable
+internal fun FinancialPanel(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, Line)
+    ) {
+        Column(Modifier.padding(16.dp), content = content)
+    }
+}
+
+@Composable
+internal fun AllowanceGauge(allowance: Allowance?) {
+    val ratio = allowance?.takeIf { it.allocatedToday.signum() > 0 }?.let {
+        (it.availableToday.min(it.allocatedToday) * 1_000.toBigInteger() / it.allocatedToday).toInt()
+    } ?: 0
+    val active = MaterialTheme.colorScheme.onSurface
+    val inactive = MaterialTheme.colorScheme.outline
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(Modifier.widthIn(max = 420.dp).fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().height((maxWidth * .48f).coerceAtLeast(132.dp))) {
+                Canvas(Modifier.matchParentSize()) {
+                    val bottom = size.height - 7.dp.toPx()
+                    val radius = minOf(size.width * .42f, bottom - 7.dp.toPx())
+                    val dotRadius = minOf(2.1.dp.toPx(), radius * .021f)
+                    val intervals = 48
+                    val filled = (ratio * (intervals + 1) + 999) / 1_000
+                    for (index in 0..intervals) {
+                        val angle = Math.PI + Math.PI * index / intervals
+                        drawCircle(
+                            color = if (index < filled) active else inactive,
+                            radius = dotRadius,
+                            center = Offset(size.width / 2 + radius * kotlin.math.cos(angle).toFloat(),
+                                bottom + radius * kotlin.math.sin(angle).toFloat())
+                        )
+                    }
+                }
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth(.76f).padding(bottom = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    BasicText(
+                        allowance?.availableToday?.let(Money::display) ?: "—",
+                        modifier = Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.displayLarge.copy(color = active, textAlign = TextAlign.Center),
+                        maxLines = 1,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 43.sp)
+                    )
+                    allowance?.let {
+                        Text("${Money.display(it.todayDebits)} spent today", color = Muted,
+                            style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun PageHeading(title: String) {
@@ -80,7 +146,7 @@ fun Section(vm: FinanceViewModel, key: String, title: String, default: Boolean =
             .semantics { stateDescription = if (shown) "Expanded" else "Collapsed" }
             .clickable {
                 local = !shown
-                vm.action { vm.preferences.set("section.$key", !shown) }
+                vm.setSectionExpanded(key, !shown)
             }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)

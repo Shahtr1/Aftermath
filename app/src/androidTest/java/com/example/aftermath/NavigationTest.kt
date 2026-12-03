@@ -19,13 +19,15 @@ import org.junit.runner.RunWith
 class NavigationTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
-    @Test fun homeShowsAvailableAmountAndSearchFiltersBeginCollapsed() {
+    @Test fun homeShowsAllowanceAndTheTwoSectionsBeginCollapsed() {
         val preferences = ApplicationProvider.getApplicationContext<AftermathApp>().preferences
         val section = "section.search.filters"
+        val syncSection = "section.settings.sync"
         val key = booleanPreferencesKey(section)
         val previous = runBlocking {
-            val saved = preferences.values.first()[key]
+            val saved = preferences.values.first()
             preferences.set(section, null)
+            preferences.set(syncSection, null)
             saved
         }
         try {
@@ -39,8 +41,15 @@ class NavigationTest {
             runBlocking { withTimeout(5_000) { preferences.values.first { it[key] == true } } }
             rule.onNodeWithContentDescription("Settings").performClick()
             rule.onNodeWithText("Synchronization details").assertIsDisplayed()
+            rule.onNodeWithText("Messages scanned").assertDoesNotExist()
+            rule.onNodeWithText("Synchronization details").performClick()
+            rule.onNodeWithText("Already handled").assertExists()
+            runBlocking { withTimeout(5_000) { preferences.values.first { it[booleanPreferencesKey(syncSection)] == true } } }
         } finally {
-            runBlocking { preferences.set(section, previous) }
+            runBlocking {
+                preferences.set(section, previous[key])
+                preferences.set(syncSection, previous[booleanPreferencesKey(syncSection)])
+            }
         }
     }
 }

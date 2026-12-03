@@ -36,7 +36,7 @@ fun SettingsPage(vm: FinanceViewModel, grant: () -> Unit, grantNotifications: ()
             Text(sync?.status ?: "Waiting for synchronization", Modifier.weight(1f))
             IconAction("↻", "Synchronize inbox") { vm.sync(true) }
         }
-        Section(vm, "settings.sync", "Synchronization details") {
+        Section(vm, "settings.sync", "Synchronization details", default = false) {
             Metric("Read SMS", if (vm.inbox.canRead()) "Granted" else "Unavailable")
             Metric("Receive SMS", if (vm.inbox.canReceive()) "Granted" else "Unavailable")
             if (!vm.inbox.canRead() || !vm.inbox.canReceive()) {
@@ -49,7 +49,8 @@ fun SettingsPage(vm: FinanceViewModel, grant: () -> Unit, grantNotifications: ()
             Metric("Messages scanned", (sync?.scanned ?: 0).toString())
             Metric("Relevant messages identified", ((sync?.imported ?: 0) + (sync?.reviewed ?: 0) + (sync?.duplicates ?: 0)).toString())
             Metric("Transactions imported", (sync?.imported ?: 0).toString())
-            Metric("Duplicates ignored", (sync?.duplicates ?: 0).toString())
+            Metric("Already handled", (sync?.duplicates ?: 0).toString(),
+                "A rescan sees previously imported or reviewed SMS again. This number also includes matched confirmations and known deletions. These messages did not create new transactions.")
             Metric("Messages sent to review", (sync?.reviewed ?: 0).toString())
             Metric("Active SMS transactions", activeSms.toString())
             Metric("Open review items", reviewItems.size.toString())

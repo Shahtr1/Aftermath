@@ -14,6 +14,25 @@ class FinanceTest {
     private fun total(day: String, debit: Long = 0, credit: Long = 0) =
         DailyTotals(LocalDate.parse(day), debit.toBigInteger(), credit.toBigInteger(), 1)
 
+    @Test fun budgetHealthComparesNetConsumptionToCalendarPace() {
+        val date = LocalDate.of(2026, 4, 12)
+        fun health(debits: Long, credits: Long = 0): BudgetHealth {
+            val day = DailyTotals(date, debits.toBigInteger(), credits.toBigInteger(), 1)
+            val allowance = BudgetEngine.calculate(100_000, 100_000, date, listOf(day))
+            return requireNotNull(BudgetEngine.health(100_000, allowance, date))
+        }
+        val onTrack = health(42_000, 10_000)
+        assertEquals(BudgetPace.ON_TRACK, onTrack.pace)
+        assertEquals(40, onTrack.elapsedPercent)
+        assertEquals(32.toBigInteger(), onTrack.consumedPercent)
+        assertEquals(32, onTrack.marker)
+        assertEquals(BudgetPace.CAUTION, health(75_000).pace)
+        assertEquals(BudgetPace.EXHAUSTED, health(100_000).pace)
+        assertEquals(BudgetPace.OVERSPENDING, health(125_000).pace)
+        assertEquals(BigInteger.ZERO, health(0, 30_000).consumedPercent)
+        assertNull(BudgetEngine.health(0, null, date))
+    }
+
     @Test fun underspendingAndOverspendingChangeTomorrowAtPaisaPrecision() {
         val day1 = total("2026-04-01", debit = 50_000)
         val first = BudgetEngine.calculate(3_000_000, 3_000_000, day1.day, listOf(day1))
