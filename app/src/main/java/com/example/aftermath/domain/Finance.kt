@@ -59,6 +59,14 @@ data class Allowance(
     val daysLeft: Int
 )
 
+enum class DailyAllowanceWarning { LOW, EXHAUSTED }
+
+data class DailyAllowanceIndicator(val filledDots: Int, val warning: DailyAllowanceWarning?) {
+    companion object {
+        const val DOT_COUNT = 49
+    }
+}
+
 enum class BudgetPace { ON_TRACK, CAUTION, EXHAUSTED, OVERSPENDING }
 
 data class BudgetHealth(
@@ -69,6 +77,16 @@ data class BudgetHealth(
 )
 
 object BudgetEngine {
+    fun dailyAllowanceIndicator(allowance: Allowance?): DailyAllowanceIndicator {
+        if (allowance == null) return DailyAllowanceIndicator(0, null)
+        val allocated = allowance.allocatedToday.max(BigInteger.ZERO)
+        val available = allowance.availableToday.max(BigInteger.ZERO).min(allocated)
+        if (available.signum() == 0) return DailyAllowanceIndicator(0, DailyAllowanceWarning.EXHAUSTED)
+        val warning = DailyAllowanceWarning.LOW.takeIf { available * BigInteger.TEN <= allocated }
+        val dots = ((available * DailyAllowanceIndicator.DOT_COUNT.toBigInteger() + allocated - BigInteger.ONE) / allocated).toInt()
+        return DailyAllowanceIndicator(dots, warning)
+    }
+
     fun health(budget: Long?, allowance: Allowance?, today: LocalDate): BudgetHealth? {
         if (budget == null || budget <= 0 || allowance == null) return null
         val starting = budget.toBigInteger()

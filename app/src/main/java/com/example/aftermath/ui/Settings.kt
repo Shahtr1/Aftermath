@@ -3,6 +3,7 @@ package com.example.aftermath.ui
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,6 +18,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.aftermath.data.Dashboard
 import com.example.aftermath.feature.FinanceViewModel
 import com.example.aftermath.ui.theme.Muted
+import com.example.aftermath.ui.theme.Line
+import com.example.aftermath.widget.FinanceWidgetReceiver
+import com.example.aftermath.widget.SpendingHeatWidgetReceiver
 import java.time.LocalDate
 
 @Composable
@@ -29,9 +33,13 @@ fun SettingsPage(vm: FinanceViewModel, grant: () -> Unit, grantNotifications: ()
     val reviewItems by vm.reviews.collectAsStateWithLifecycle()
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     Page {
-        Button(onClick = { open("accounts") }) { Text("Bank accounts") }
-        OutlinedButton(onClick = { open("review") }) { Text("Review Centre") }
-        OutlinedButton(onClick = { open("deleted") }) { Text("Recently Deleted") }
+        Column {
+            SettingsLink("Bank accounts") { open("accounts") }
+            HorizontalDivider(color = Line)
+            SettingsLink("Review Centre") { open("review") }
+            HorizontalDivider(color = Line)
+            SettingsLink("Recently Deleted") { open("deleted") }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(sync?.status ?: "Waiting for synchronization", Modifier.weight(1f))
             IconAction("↻", "Synchronize inbox") { vm.sync(true) }
@@ -84,12 +92,27 @@ fun SettingsPage(vm: FinanceViewModel, grant: () -> Unit, grantNotifications: ()
             val widgetManager = android.appwidget.AppWidgetManager.getInstance(context)
             if (widgetManager.isRequestPinAppWidgetSupported) {
                 TextButton(onClick = {
-                    val provider = android.content.ComponentName(context, com.example.aftermath.widget.FinanceWidgetReceiver::class.java)
+                    val provider = android.content.ComponentName(context, FinanceWidgetReceiver::class.java)
                     widgetManager.requestPinAppWidget(provider, null, null)
                 }) { Text("Add widget to Home screen") }
+                TextButton(onClick = {
+                    val provider = android.content.ComponentName(context, SpendingHeatWidgetReceiver::class.java)
+                    widgetManager.requestPinAppWidget(provider, null, null)
+                }) { Text("Add spending heat map widget") }
             } else Empty("Add Aftermath from your launcher widget picker.")
         }
         Metric("Aftermath", "1.0")
+    }
+}
+
+@Composable
+private fun SettingsLink(label: String, open: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = open).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text("›", Modifier.clearAndSetSemantics {}, color = Muted, style = MaterialTheme.typography.titleLarge)
     }
 }
 

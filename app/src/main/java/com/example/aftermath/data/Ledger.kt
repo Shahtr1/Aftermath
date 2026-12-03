@@ -120,9 +120,10 @@ class Ledger @Inject constructor(
         }
     }
 
+    fun observeFinancialChanges() = db.invalidationTracker.createFlow("configuration", "periods", "entries", "review")
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    fun observeDashboard() = db.invalidationTracker
-        .createFlow("configuration", "periods", "entries", "review").mapLatest { dashboard() }
+    fun observeDashboard() = observeFinancialChanges().mapLatest { dashboard() }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun observeAnalytics(account: Long) = db.invalidationTracker

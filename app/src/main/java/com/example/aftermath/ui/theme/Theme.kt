@@ -13,6 +13,10 @@ val Ink = Color(0xFF101010)
 val Surface = Color(0xFF1A1A1A)
 val Muted = Color(0xFFA5A5A5)
 val Signal = Color(0xFFFF6767)
+val SignalTrack = Color(0xFF763739)
+internal val SpendingHeatColors = listOf(
+    Color(0xFF25252B), Color(0xFF482A32), Color(0xFF713641), Color(0xFFA33E50), Color(0xFFEF808D)
+)
 val Line = Color(0xFF303030)
 
 private val colors = darkColorScheme(

@@ -14,6 +14,21 @@ class FinanceTest {
     private fun total(day: String, debit: Long = 0, credit: Long = 0) =
         DailyTotals(LocalDate.parse(day), debit.toBigInteger(), credit.toBigInteger(), 1)
 
+    @Test fun dailyAllowanceWarningUsesExactPaiseAtTenPercent() {
+        val today = LocalDate.parse("2026-04-01")
+        fun indicator(spent: Long) = BudgetEngine.dailyAllowanceIndicator(
+            BudgetEngine.calculate(300_000L, null, today, listOf(total(today.toString(), debit = spent)))
+        )
+        assertEquals(DailyAllowanceIndicator.DOT_COUNT, indicator(0).filledDots)
+        assertNull(indicator(8_999).warning)
+        assertEquals(DailyAllowanceWarning.LOW, indicator(9_000).warning)
+        assertEquals(5, indicator(9_000).filledDots)
+        assertEquals(DailyAllowanceWarning.LOW, indicator(9_999).warning)
+        assertEquals(DailyAllowanceIndicator(0, DailyAllowanceWarning.EXHAUSTED), indicator(10_000))
+        assertEquals(DailyAllowanceIndicator(0, DailyAllowanceWarning.EXHAUSTED), indicator(10_001))
+        assertNull(BudgetEngine.dailyAllowanceIndicator(null).warning)
+    }
+
     @Test fun budgetHealthComparesNetConsumptionToCalendarPace() {
         val date = LocalDate.of(2026, 4, 12)
         fun health(debits: Long, credits: Long = 0): BudgetHealth {

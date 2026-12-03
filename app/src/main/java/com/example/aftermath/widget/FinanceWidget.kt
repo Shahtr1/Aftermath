@@ -6,15 +6,17 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.core.graphics.createBitmap
 import androidx.glance.*
 import androidx.glance.action.actionParametersOf
-import androidx.glance.action.clickable
 import androidx.glance.action.ActionParameters
 import androidx.glance.appwidget.*
 import androidx.glance.appwidget.action.ActionCallback
@@ -22,84 +24,72 @@ import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.layout.*
 import androidx.glance.state.PreferencesGlanceStateDefinition
+import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.example.aftermath.AftermathApp
+import com.example.aftermath.R
+import com.example.aftermath.domain.Allowance
 import com.example.aftermath.domain.BudgetEngine
 import com.example.aftermath.domain.BudgetHealth
 import com.example.aftermath.domain.BudgetPace
-import com.example.aftermath.domain.Insights
+import com.example.aftermath.domain.DailyAllowanceIndicator
 import com.example.aftermath.domain.Money
+import com.example.aftermath.ui.label
+import com.example.aftermath.ui.theme.Line
+import com.example.aftermath.ui.theme.Muted
+import com.example.aftermath.ui.theme.Signal
+import com.example.aftermath.ui.theme.SignalTrack
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
-import java.math.BigInteger
+import kotlinx.coroutines.flow.flatMapLatest
 
-private val pageKey = intPreferencesKey("page")
+private val healthPageKey = booleanPreferencesKey("showBudgetHealth")
 private val privacyKey = booleanPreferencesKey("private")
 class FinanceWidget : GlanceAppWidget() {
     override val stateDefinition = PreferencesGlanceStateDefinition
     override val sizeMode = SizeMode.Exact
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val app = context.applicationContext as AftermathApp
-        val dashboard = app.ledger.dashboard()
-        val allowance = dashboard.allowance
-        val health = BudgetEngine.health(dashboard.period?.amount, allowance, dashboard.day)
-        val hideByDefault = app.preferences.values.first()[booleanPreferencesKey("widget.private")] != false
-        val latest = dashboard.recent.firstOrNull()
-        val progress = listOf(
-            allowance?.let { percentUsed(it.todayDebits, it.allocatedToday) },
-            allowance?.let { percentUsed(it.debits - it.credits, requireNotNull(dashboard.period).amount.toBigInteger()) }
-        )
-        val forecast = if (hideByDefault) null else dashboard.config.accountId?.let { account ->
-            Insights.summarize(app.ledger.observeAnalytics(account).first(), dashboard.day, allowance).forecast
-        }
-        val data = listOf(
-            "Daily allowance" to allowance?.availableToday?.let(Money::display),
-            "Monthly budget left" to allowance?.remaining?.let(Money::display),
-            "Latest ${latest?.direction?.name?.lowercase() ?: "transaction"}" to latest?.amount?.let(Money::display),
-            "Forecast · month-end" to forecast?.remaining?.let(Money::display),
-            "Spent today" to allowance?.todayDebits?.let(Money::display),
-            "Budget health" to null
-        )
+        val dashboards = app.observeWidgetDate().flatMapLatest { app.ledger.observeDashboard() }
+        val privacySetting = app.observeWidgetPrivacy()
+        val initialDashboard = app.ledger.dashboard()
+        val initialPrivacy = privacySetting.first()
         provideContent {
+            val dashboard by dashboards.collectAsState(initialDashboard)
+            val hideByDefault by privacySetting.collectAsState(initialPrivacy)
+            val allowance = dashboard.allowance
+            val health = BudgetEngine.health(dashboard.period?.amount, allowance, dashboard.day)
             val prefs = currentState<Preferences>()
-            val page = (prefs[pageKey] ?: 0).mod(data.size)
+            val showHealth = prefs[healthPageKey] == true
             val private = hideByDefault || prefs[privacyKey] == true
-            val (label, amount) = data[page]
-            Column(GlanceModifier.fillMaxSize().background(Color(0xFF191919)).padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label(label, 12)
-                    Spacer(GlanceModifier.defaultWeight())
-                    if (!hideByDefault) {
-                        Text(if (private) "Show" else "Hide", GlanceModifier.clickable(actionRunCallback<ToggleWidgetPrivacy>())
-                            .padding(horizontal = 8.dp), style = TextStyle(color = ColorProvider(Color.White), fontSize = 12.sp))
+            val size = LocalSize.current
+            val compact = size.height < 105.dp
+            Column(GlanceModifier.fillMaxSize().background(WidgetBackground).padding(if (compact) 8.dp else 10.dp)) {
+                Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val title = when {
+                        showHealth -> "Budget health"
+                        size.width < 154.dp && !hideByDefault -> "Allowance"
+                        else -> "Daily allowance"
                     }
-                    Text("›", GlanceModifier.clickable(actionRunCallback<AdvanceWidget>(
-                        actionParametersOf(AdvanceWidget.page to ((page + 1) % data.size)))).padding(horizontal = 10.dp),
-                        style = TextStyle(color = ColorProvider(Color.White), fontSize = 20.sp))
+                    Text(title, modifier = GlanceModifier.defaultWeight(),
+                        style = TextStyle(color = ColorProvider(WidgetForeground), fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium), maxLines = 1)
+                    if (!showHealth && !hideByDefault) {
+                        WidgetIconButton(if (private) R.drawable.ic_widget_eye_off else R.drawable.ic_widget_eye,
+                            if (private) "Show amounts" else "Hide amounts", actionRunCallback<ToggleWidgetPrivacy>())
+                    }
+                    WidgetIconButton(R.drawable.ic_widget_chevron_right,
+                        if (showHealth) "Show daily allowance" else "Show budget health",
+                        actionRunCallback<AdvanceWidget>(actionParametersOf(AdvanceWidget.showHealth to !showHealth)))
                 }
-                if (page == data.lastIndex) BudgetHealthContent(health, private)
-                else {
-                    Label(if (private) "••••" else amount ?: "—", 24)
-                    if (!private && LocalSize.current.height >= 100.dp) {
-                        progress.getOrNull(page)?.let {
-                            LinearProgressIndicator(
-                                progress = it / 100f,
-                                modifier = GlanceModifier.fillMaxWidth().padding(top = 5.dp),
-                                color = ColorProvider(Color(0xFFF2F2F2)),
-                                backgroundColor = ColorProvider(Color(0xFF4A4A4A))
-                            )
-                            Label("$it% used", 11)
-                        }
-                        if (page == 3 && forecast != null) {
-                            Label(if (forecast.remaining.signum() < 0) "Projected deficit" else "Within projected budget", 11)
-                        }
-                    }
-                    if (page == 4 && !private && LocalSize.current.height >= 116.dp) {
-                        Label("Available ${allowance?.availableToday?.let(Money::display) ?: "—"}", 12)
-                        Label("Remaining ${allowance?.remaining?.let(Money::display) ?: "—"}", 12)
+                Box(GlanceModifier.fillMaxWidth().defaultWeight(), contentAlignment = Alignment.Center) {
+                    if (showHealth) BudgetHealthContent(health)
+                    else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        DailyAllowanceContent(allowance, private, compact)
                     }
                 }
             }
@@ -107,9 +97,73 @@ class FinanceWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun BudgetHealthContent(health: BudgetHealth?, private: Boolean) {
-        if (private || health == null) {
-            Label(if (private) "Amounts hidden" else "Set a monthly budget", 15)
+    private fun DailyAllowanceContent(allowance: Allowance?, private: Boolean, compact: Boolean) {
+        val indicator = BudgetEngine.dailyAllowanceIndicator(allowance)
+        val warning = indicator.warning
+        val color = if (warning == null) WidgetForeground else Signal
+        val size = LocalSize.current
+        val placeholder = "••••"
+        val amount = if (private) placeholder else allowance?.availableToday?.let(Money::display) ?: "—"
+        val amountSize = when {
+            compact -> 16
+            amount.length > 13 -> 16
+            size.width < 170.dp -> 19
+            else -> 25
+        }
+        val readout: @Composable () -> Unit = {
+            Column(GlanceModifier.fillMaxWidth().padding(bottom = 3.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(amount, style = TextStyle(color = ColorProvider(color), fontSize = amountSize.sp,
+                    fontWeight = FontWeight.Medium), maxLines = 1)
+                if (size.height >= 78.dp) {
+                    allowance?.let {
+                        val spent = if (private) placeholder else Money.display(it.todayDebits)
+                        Text("$spent spent today",
+                            style = TextStyle(color = ColorProvider(Muted), fontSize = 10.sp), maxLines = 1)
+                    }
+                }
+            }
+        }
+        if (compact) {
+            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (size.width >= 154.dp) {
+                    Image(
+                        provider = ImageProvider(dailyAllowanceScale(104, 54, indicator)),
+                        contentDescription = null,
+                        modifier = GlanceModifier.width(52.dp).height(27.dp),
+                        contentScale = ContentScale.FillBounds
+                    )
+                }
+                Box(GlanceModifier.defaultWeight()) { readout() }
+            }
+        } else {
+            val naturalHeight = (size.width - 20.dp) * .43f + 5.dp
+            val availableHeight = size.height - if (warning == null) 48.dp else 66.dp
+            val chartHeight = minOf(naturalHeight, availableHeight, 120.dp).coerceAtLeast(28.dp)
+            Box(GlanceModifier.fillMaxWidth().height(chartHeight), contentAlignment = Alignment.BottomCenter) {
+                Image(
+                    provider = ImageProvider(dailyAllowanceScale(
+                        ((size.width.value - 20f) * 2).toInt().coerceAtLeast(1),
+                        (chartHeight.value * 2).toInt(),
+                        indicator
+                    )),
+                    contentDescription = null,
+                    modifier = GlanceModifier.fillMaxSize(),
+                    contentScale = ContentScale.FillBounds
+                )
+                readout()
+            }
+        }
+        if (warning != null && size.height >= 87.dp) {
+            Text(warning.label, modifier = GlanceModifier.padding(top = 3.dp),
+                style = TextStyle(color = ColorProvider(Signal), fontSize = 11.sp), maxLines = 1)
+        }
+    }
+
+    @Composable
+    private fun BudgetHealthContent(health: BudgetHealth?) {
+        if (health == null) {
+            Text("Set a monthly budget", style = TextStyle(color = ColorProvider(Muted), fontSize = 14.sp), maxLines = 2)
             return
         }
         val (label, color) = when (health.pace) {
@@ -118,34 +172,66 @@ class FinanceWidget : GlanceAppWidget() {
             BudgetPace.EXHAUSTED -> "Budget exhausted" to Color(0xFFFF9494)
             BudgetPace.OVERSPENDING -> "Overspending" to Color(0xFFFF9494)
         }
-        Text(label, style = TextStyle(color = ColorProvider(color), fontSize = 20.sp), maxLines = 1)
-        if (LocalSize.current.height >= 110.dp) {
-            Image(
-                provider = ImageProvider(budgetPaceScale(health.marker)),
-                contentDescription = "$label on the budget pace scale",
-                modifier = GlanceModifier.fillMaxWidth().height(23.dp).padding(top = 3.dp),
-                contentScale = ContentScale.FillBounds
-            )
-            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label("Healthy", 10)
-                Spacer(GlanceModifier.defaultWeight())
-                Label("Caution", 10)
-                Spacer(GlanceModifier.defaultWeight())
-                Label("Overspending", 10)
+        val size = LocalSize.current
+        Column(GlanceModifier.fillMaxWidth()) {
+            Text(label, style = TextStyle(color = ColorProvider(color),
+                fontSize = if (size.width < 160.dp) 16.sp else 19.sp, fontWeight = FontWeight.Medium), maxLines = 2)
+            if (size.height >= 110.dp) {
+                Image(
+                    provider = ImageProvider(budgetPaceScale(health.marker)),
+                    contentDescription = "$label on the budget pace scale",
+                    modifier = GlanceModifier.fillMaxWidth().height(19.dp).padding(top = 3.dp),
+                    contentScale = ContentScale.FillBounds
+                )
+                Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Caption("Healthy")
+                    Spacer(GlanceModifier.defaultWeight())
+                    Caption("Caution")
+                    Spacer(GlanceModifier.defaultWeight())
+                    Caption(if (size.width < 146.dp) "Over" else "Overspending")
+                }
+            }
+            if (size.height >= 134.dp) {
+                Row(GlanceModifier.fillMaxWidth().padding(top = 6.dp)) {
+                    Box(GlanceModifier.defaultWeight()) { HealthMetric("Month elapsed", "${health.elapsedPercent}%") }
+                    Box(GlanceModifier.defaultWeight()) { HealthMetric("Consumed", "${health.consumedPercent}%") }
+                }
             }
         }
-        if (LocalSize.current.height >= 130.dp) {
-            Label("Month elapsed ${health.elapsedPercent}%   Consumed ${health.consumedPercent}%", 11)
+    }
+
+    @Composable
+    private fun HealthMetric(label: String, value: String) {
+        Column {
+            Text(value, style = TextStyle(color = ColorProvider(WidgetForeground),
+                fontSize = if (value.length > 8) 11.sp else 15.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+            Caption(label)
         }
     }
 
-    private fun percentUsed(used: BigInteger, limit: BigInteger): Int? =
-        if (limit.signum() <= 0) null else
-            ((used * 100.toBigInteger()) / limit).max(BigInteger.ZERO).min(100.toBigInteger()).toInt()
-
-    @Composable private fun Label(text: String, size: Int) {
-        Text(text, style = TextStyle(color = ColorProvider(Color.White), fontSize = size.sp), maxLines = 1)
+    @Composable
+    private fun Caption(text: String) {
+        Text(text, style = TextStyle(color = ColorProvider(Muted), fontSize = 9.sp), maxLines = 1)
     }
+}
+
+private fun dailyAllowanceScale(width: Int, height: Int, indicator: DailyAllowanceIndicator): Bitmap {
+    val bitmap = createBitmap(width, height)
+    val canvas = Canvas(bitmap)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val active = if (indicator.warning == null) WidgetForeground else Signal
+    val inactive = if (indicator.warning == null) Line else SignalTrack
+    val baseline = height - 5f
+    val radius = minOf(width * .43f, baseline - 5f)
+    val dotRadius = minOf(3.5f, radius * .021f)
+    val intervals = DailyAllowanceIndicator.DOT_COUNT - 1
+    for (index in 0..intervals) {
+        val angle = Math.PI + Math.PI * index / intervals
+        paint.color = (if (index < indicator.filledDots) active else inactive).toArgb()
+        canvas.drawCircle(width / 2f + radius * kotlin.math.cos(angle).toFloat(),
+            baseline + radius * kotlin.math.sin(angle).toFloat(), dotRadius, paint)
+    }
+    return bitmap
 }
 
 private fun budgetPaceScale(position: Int): Bitmap {
@@ -153,7 +239,7 @@ private fun budgetPaceScale(position: Int): Bitmap {
     val segments = 40
     val step = width.toFloat() / segments
     val selected = (position * segments / 100).coerceAtMost(segments - 1)
-    val bitmap = Bitmap.createBitmap(width, 64, Bitmap.Config.ARGB_8888)
+    val bitmap = createBitmap(width, 64)
     val canvas = Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     for (index in 0 until segments) {
@@ -180,10 +266,10 @@ private fun budgetPaceScale(position: Int): Bitmap {
 
 class AdvanceWidget : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        updateAppWidgetState(context, glanceId) { it[pageKey] = parameters[page] ?: 0 }
+        updateAppWidgetState(context, glanceId) { it[healthPageKey] = parameters[showHealth] == true }
         FinanceWidget().update(context, glanceId)
     }
-    companion object { val page = ActionParameters.Key<Int>("page") }
+    companion object { val showHealth = ActionParameters.Key<Boolean>("showBudgetHealth") }
 }
 
 class ToggleWidgetPrivacy : ActionCallback {

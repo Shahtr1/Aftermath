@@ -4,6 +4,9 @@ The December 3, 2026 local verification run passed 41 JVM tests and 9 instrument
 
 ## Physical-device observations
 
+- The latest build passed 62 JVM tests and 17 Android tests on the A063. The in-app calendar rendered red date tiles, total spending, and its existing month arrows. Settings showed the three navigation rows, and Automatic backups opened at None with weekly, monthly, and yearly choices.
+- The launcher rendered the standalone heat-map widget. Masking the finance widget kept the dotted gauge visible and swapped the amount for a placeholder. Budget Health remained accessible without an amount mask or eye control.
+- Automatic backup date boundaries and Keystore protection have automated coverage. Android delivery after a scheduled due date and unattended writes through the selected folder are pending physical verification.
 - The dashboard gauge, Insights summary, and Sunday-first heat map were checked on the A063. November showed 30 accessible day tiles and four occupied background shades, and selecting another tile updated the details. Synchronization details and transaction filters were left collapsed. The existing launcher widget showed the new Budget Health page, scale, and percentages.
 - The UI update passed 59 JVM tests and 15 instrumented tests. New tests cover budget pace, the Insights spending comparisons and projection, and persistence of both collapsed accordions.
 
@@ -33,10 +36,12 @@ The December 3, 2026 local verification run passed 41 JVM tests and 9 instrument
 | Parser upgrade and archived financial alerts | `LedgerIntegrationTest.parserUpgradeRecoversOnlyPreviouslyOpenReviewsAndIsIdempotent` verifies that old open reviews can resolve once and ignored reviews stay ignored. `ParserMetadataTest` covers the sanitized ICICI transfer formats observed on-device and mixed-direction lookalikes. |
 | Review confirmation | `LedgerIntegrationTest.ambiguousAmountsMakeExactlyOneFinancialEffectAfterResolution` exercises the shared ledger |
 | Analytics | `InsightsTest.forecastingRequiresEvidenceAndPreservesActualCredits` checks forecast, exhaustion date and insufficient data. `InsightsTest.recurringDebitsRequireThreeConsecutiveMonthlyOccurrences` checks monthly recurrence and rejects a frequently visited merchant. |
+| Calendar and heat map | `CalendarAndBackupScheduleTest.februaryAlignsToSundayAndUsesDebitsInTheSelectedMonth` checks leap-year alignment, intensity, and the monthly debit total. |
 | Backup encryption and CSV | `BackupTest` checks authenticated round-trip, corruption, wrong password, randomized ciphertext and formula escaping |
+| Automatic backups | `CalendarAndBackupScheduleTest.backupCadenceUsesCalendarMonthsAndYears` checks cadence dates. `AutomaticBackupSecretTest` exercises the Keystore wrapper and portable archive encryption. |
 | Backup ledger round trip | `BackupIntegrationTest.archiveRestoresCorrectionsAndDeletionAndInvalidPasswordPreservesLedger` uses Room and isolated DataStore and verifies a wrong password leaves the ledger intact |
 | At-rest ledger | `EncryptedDatabaseTest.fileBackedLedgerReopensAndItsHeaderIsEncrypted` exercises SQLCipher, Keystore, persistence and the encrypted file header |
-| Compose | `NavigationTest.homeShowsAllowanceAndTheTwoSectionsBeginCollapsed` exercises initial routes and filter expansion |
+| Compose | `NavigationTest.homeShowsAllowanceAndTheTwoSectionsBeginCollapsed` checks the Home allowance and filter expansion. `AllowanceGaugeTest` checks low and exhausted allowance warnings. |
 
 ## Outstanding verification
 
@@ -45,7 +50,7 @@ The specification’s full integration and UI matrix is broader than the tests l
 ## Known implementation gaps
 
 - Historical inbox observations cannot establish complete monthly coverage. The engine offers conditional 3-, 6- and 12-month forecasts and a median-debit budget recommendation. Possible monthly recurring debits use exact amounts, matching descriptions and a consecutive cadence. Broader historical diagnostics remain pending.
-- The widget uses tap navigation across five views and has a global amount privacy setting. Each instance has a selected page and can hide values when global privacy permits. Portable per-widget configuration and cross-launcher verification are pending.
+- The widget uses tap navigation between the daily allowance and Budget Health. Each instance has a selected page and can hide daily rupee amounts when global privacy permits. Budget Health shows the pace scale and percentages. Portable per-widget configuration and cross-launcher verification are pending.
 - Review supports correction, ignore, retry, and deletion. A parser upgrade workflow that presents field-by-field differences for previously accepted entries is pending.
 - The live broadcast depends on an inbox row becoming available. A receiving SMS app that does not persist the broadcast can leave Aftermath without a recoverable inbox record.
 - DataStore and Room commit independently during backup restore. A failed preference write can leave the restored ledger with the previous preferences.

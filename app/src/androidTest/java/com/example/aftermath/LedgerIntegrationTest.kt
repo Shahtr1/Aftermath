@@ -14,10 +14,13 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.YearMonth
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -48,6 +51,22 @@ class LedgerIntegrationTest {
         id, "AD-ICICIB", "Rs $amount $action ${if (action == "debited") "from" else "to"} A/c XX$suffix via UPI Ref $reference",
         moving.millis()
     )
+
+    @Test fun activeDashboardObserverReceivesNewMonthlyBudget() = runBlocking {
+        ledger.saveAccount(null, "Spending")
+        ledger.selectAccount(ledger.dao.observeAccounts().first().single().id)
+        withTimeout(5_000) {
+            val initialDashboardSeen = CompletableDeferred<Unit>()
+            val updated = async {
+                ledger.observeDashboard()
+                    .onEach { if (it.period == null) initialDashboardSeen.complete(Unit) }
+                    .first { it.period?.amount == 3_000_000L }
+            }
+            initialDashboardSeen.await()
+            ledger.updateBudget(YearMonth.from(ledger.today()), 3_000_000L, recurring = false)
+            assertEquals(3_000_000.toBigInteger(), updated.await().allowance?.remaining)
+        }
+    }
 
     @Test fun concurrentHistoricalAndLiveIngestionAndDeletionAreIdempotent() = runBlocking {
         val debit = message(1, "1234", "500", "debited", "000000000001")

@@ -24,10 +24,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import com.example.aftermath.domain.Allowance
+import com.example.aftermath.domain.BudgetEngine
+import com.example.aftermath.domain.DailyAllowanceIndicator
+import com.example.aftermath.domain.DailyAllowanceWarning
 import com.example.aftermath.domain.Money
 import com.example.aftermath.feature.FinanceViewModel
 import com.example.aftermath.ui.theme.Line
 import com.example.aftermath.ui.theme.Muted
+import com.example.aftermath.ui.theme.Signal
+import com.example.aftermath.ui.theme.SignalTrack
 
 @Composable
 internal fun FinancialPanel(content: @Composable ColumnScope.() -> Unit) {
@@ -43,11 +48,9 @@ internal fun FinancialPanel(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 internal fun AllowanceGauge(allowance: Allowance?) {
-    val ratio = allowance?.takeIf { it.allocatedToday.signum() > 0 }?.let {
-        (it.availableToday.min(it.allocatedToday) * 1_000.toBigInteger() / it.allocatedToday).toInt()
-    } ?: 0
-    val active = MaterialTheme.colorScheme.onSurface
-    val inactive = MaterialTheme.colorScheme.outline
+    val indicator = BudgetEngine.dailyAllowanceIndicator(allowance)
+    val active = if (indicator.warning == null) MaterialTheme.colorScheme.onSurface else Signal
+    val inactive = if (indicator.warning == null) MaterialTheme.colorScheme.outline else SignalTrack
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         BoxWithConstraints(Modifier.widthIn(max = 420.dp).fillMaxWidth()) {
             Box(Modifier.fillMaxWidth().height((maxWidth * .48f).coerceAtLeast(132.dp))) {
@@ -55,12 +58,11 @@ internal fun AllowanceGauge(allowance: Allowance?) {
                     val bottom = size.height - 7.dp.toPx()
                     val radius = minOf(size.width * .42f, bottom - 7.dp.toPx())
                     val dotRadius = minOf(2.1.dp.toPx(), radius * .021f)
-                    val intervals = 48
-                    val filled = (ratio * (intervals + 1) + 999) / 1_000
+                    val intervals = DailyAllowanceIndicator.DOT_COUNT - 1
                     for (index in 0..intervals) {
                         val angle = Math.PI + Math.PI * index / intervals
                         drawCircle(
-                            color = if (index < filled) active else inactive,
+                            color = if (index < indicator.filledDots) active else inactive,
                             radius = dotRadius,
                             center = Offset(size.width / 2 + radius * kotlin.math.cos(angle).toFloat(),
                                 bottom + radius * kotlin.math.sin(angle).toFloat())
@@ -86,7 +88,17 @@ internal fun AllowanceGauge(allowance: Allowance?) {
             }
         }
     }
+    indicator.warning?.let { warning ->
+        Text(warning.label, Modifier.fillMaxWidth().padding(top = 8.dp), color = Signal,
+            style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+    }
 }
+
+internal val DailyAllowanceWarning.label: String
+    get() = when (this) {
+        DailyAllowanceWarning.LOW -> "Daily allowance is running low"
+        DailyAllowanceWarning.EXHAUSTED -> "No daily allowance left"
+    }
 
 @Composable
 fun PageHeading(title: String) {

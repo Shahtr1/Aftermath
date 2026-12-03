@@ -16,6 +16,8 @@ Install Android SDK Platform 37.1 and the current platform tools. The checked-in
 
 The [version catalog](gradle/libs.versions.toml) pins Kotlin 2.4.20, KSP 2.3.14, AGP 9.5.3, Compose BOM 2026.12.00, Room 2.8.5, Hilt 2.60.1, Navigation 2.10.2, WorkManager 2.12.0, DataStore 1.3.0, Glance 1.2.0, AndroidX Biometric 1.4.0, Coroutines 1.11.0, SQLCipher 4.21.0, and test libraries. Build dependency downloads are separate from the offline runtime.
 
+The connected test command keeps the APKs installed after verification. Removing that option can uninstall Aftermath and erase its local data.
+
 ## Architecture and data
 
 The app keeps a single Android module. `domain` owns paise parsing and formatting, financial dates, allowance and analytics. `core` owns Room, dependency injection, preferences and the Keystore. `data` owns transactional ledger operations, SMS parsing and scheduling, notifications and export. `feature` and `ui` provide lifecycle-aware ViewModel state and Compose screens. The widget reads the same repository and engines.
@@ -51,7 +53,13 @@ Insights reports observed monthly cash movement, daily and weekday statistics, a
 
 The manifest has no Internet permission and disables Android automatic backup. The encrypted Room ledger uses a random key wrapped under Android Keystore in an atomic app-private file. The optional app gate supports strong biometrics or device credentials. Notification amounts and widget values are hidden by default. Screenshot blocking can be enabled in Settings.
 
-Use Settings → Backup and recovery to choose a destination through Android’s document picker. The archive uses AES-256-GCM and PBKDF2-HMAC-SHA256 with 600,000 iterations, a fresh salt and nonce, and an authenticated version marker. The password is required on a fresh installation. Restoration replaces the ledger in a single database transaction and applies validated DataStore preferences afterward. It then queues full reconciliation. Widget instances remember their selected page and can hide values independently when global privacy permits. Budget Health compares the net amount used from the monthly budget with the elapsed calendar days. Widget privacy also hides the pace status and indicator. Launcher widget placement and per-instance options are managed on the current device. CSV exports contain unencrypted financial records and protect text cells from common spreadsheet formula injection.
+Use Settings → Backup and recovery to choose a destination through Android’s document picker. The archive uses AES-256-GCM and PBKDF2-HMAC-SHA256 with 600,000 iterations, a fresh salt and nonce, and an authenticated version marker. The password is required on a fresh installation. Restoration replaces the ledger in a single database transaction and applies validated DataStore preferences afterward. It then queues full reconciliation. CSV exports contain unencrypted financial records and protect text cells from common spreadsheet formula injection.
+
+Automatic backups default to None. Choose Weekly, Monthly, or Yearly, then select a local folder and set a recovery password. The Android Keystore protects the saved password used by the background job. Each run creates a new portable archive. Android controls execution timing after the due date. The local folder grant and schedule must be set up again on a fresh installation.
+
+The finance widget opens on the daily allowance gauge, with Budget Health as its second page. The daily allowance gauge on Home and the widget turns red at 10% or less of the day’s allocation. Widget instances remember their selected page and offer an eye control when global privacy permits. Hiding amounts replaces the daily allowance and spending values with placeholders and keeps the gauge and its warning visible. Budget Health compares the net amount used from the monthly budget with the elapsed calendar days and shows percentages independently of amount privacy.
+
+The spending heat-map widget shows the current calendar month. The app calendar also shows total observed debits for the selected month. Both use a red scale based on the month’s highest recorded debit total for a day. Launcher widget placement and per-instance options are managed on the current device.
 
 ## Device verification
 

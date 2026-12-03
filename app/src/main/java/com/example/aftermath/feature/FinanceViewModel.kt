@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.aftermath.AftermathApp
 import com.example.aftermath.core.Preferences
 import com.example.aftermath.data.Ledger
+import com.example.aftermath.data.backup.AutomaticBackups
 import com.example.aftermath.data.sms.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -23,7 +24,8 @@ class FinanceViewModel @Inject constructor(
     val inbox: Inbox,
     val diagnostics: Diagnostics,
     val ingestor: SmsIngestor,
-    val backup: com.example.aftermath.data.backup.BackupFiles
+    val backup: com.example.aftermath.data.backup.BackupFiles,
+    val automaticBackups: AutomaticBackups
 ) : ViewModel() {
     private val refresh = MutableStateFlow(0L)
     private val started = SharingStarted.WhileSubscribed(5_000)

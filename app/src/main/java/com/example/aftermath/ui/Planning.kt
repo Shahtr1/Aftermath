@@ -11,7 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -26,6 +25,7 @@ import com.example.aftermath.feature.FinanceViewModel
 import com.example.aftermath.ui.theme.Ink
 import com.example.aftermath.ui.theme.Line
 import com.example.aftermath.ui.theme.Muted
+import com.example.aftermath.ui.theme.SpendingHeatColors
 import java.math.BigInteger
 import java.time.DayOfWeek
 import java.time.format.TextStyle
@@ -262,10 +262,6 @@ private fun InsightRow(symbol: String, title: String, detail: String) {
     }
 }
 
-private val heatColors = listOf(
-    Color(0xFF252A31), Color(0xFF324256), Color(0xFF465A73), Color(0xFF576F8E), Color(0xFF91A9C6)
-)
-
 @Composable
 fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
     val now = YearMonth.from(vm.ledger.today())
@@ -278,13 +274,11 @@ fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
         entries.filter { YearMonth.from(LocalDate.ofEpochDay(it.day)) == month }
             .groupBy { LocalDate.ofEpochDay(it.day).dayOfMonth }
     }
-    val totals by produceState(emptyMap(), entries, month) {
-        value = withContext(Dispatchers.Default) {
-            dailyTotals(entries).filter { YearMonth.from(it.day) == month }.associateBy { it.day.dayOfMonth }
-        }
+    val heatMap by produceState(SpendingHeatMap(month, emptyList()), entries, month) {
+        value = withContext(Dispatchers.Default) { SpendingHeatMap(month, dailyTotals(entries)) }
     }
-    val peak = totals.values.maxOfOrNull { it.debits }?.takeIf { it.signum() > 0 }
-    val offset = month.atDay(1).dayOfWeek.value % 7
+    val monthHeatMap = heatMap.takeIf { it.month == month } ?: SpendingHeatMap(month, emptyList())
+    val totals = monthHeatMap.byDay
     val selectedDate = month.atDay(day.coerceAtMost(month.lengthOfMonth()))
     fun selectMonth(value: YearMonth) {
         key = value.toString()
@@ -298,6 +292,7 @@ fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
                     textAlign = TextAlign.Center)
                 IconAction("›", "Next month", month < now) { selectMonth(month.plusMonths(1)) }
             }
+            Metric("Total spending", if (totals.isEmpty()) "—" else Money.display(monthHeatMap.totalDebits))
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 val days = listOf(DayOfWeek.SUNDAY) + DayOfWeek.entries.take(6)
                 days.forEach { weekday ->
@@ -308,17 +303,15 @@ fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val tileHeight = ((maxWidth - 24.dp) / 7).coerceIn(44.dp, 78.dp)
-                val weeks = (offset + month.lengthOfMonth() + 6) / 7
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    repeat(weeks) { week ->
+                    repeat(monthHeatMap.weeks) { week ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             repeat(7) { column ->
-                                val number = week * 7 + column - offset + 1
-                                if (number !in 1..month.lengthOfMonth()) Spacer(Modifier.weight(1f).height(tileHeight))
+                                val number = monthHeatMap.dayAt(week, column)
+                                if (number == null) Spacer(Modifier.weight(1f).height(tileHeight))
                                 else {
                                     val total = totals[number]
-                                    val level = if (peak == null || total == null) 0 else
-                                        ((total.debits * 4.toBigInteger() + peak - BigInteger.ONE) / peak).toInt().coerceIn(0, 4)
+                                    val level = monthHeatMap.intensity(number)
                                     val summary = if (total == null) "No observed transactions" else
                                         "${total.count} transactions, ${Money.display(total.debits)} in debits"
                                     val isSelected = number == selectedDate.dayOfMonth
@@ -329,8 +322,8 @@ fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
                                             selected = isSelected
                                         },
                                         shape = RoundedCornerShape(8.dp),
-                                        color = heatColors[level],
-                                        contentColor = if (level == heatColors.lastIndex) Ink else MaterialTheme.colorScheme.onSurface,
+                                        color = SpendingHeatColors[level],
+                                        contentColor = if (level == SpendingHeatColors.lastIndex) Ink else MaterialTheme.colorScheme.onSurface,
                                         border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
@@ -348,7 +341,7 @@ fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Low spending", color = Muted, style = MaterialTheme.typography.labelSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    heatColors.forEach { color -> Box(Modifier.size(8.dp).background(color, CircleShape)) }
+                    SpendingHeatColors.forEach { color -> Box(Modifier.size(8.dp).background(color, CircleShape)) }
                 }
                 Text("High spending", color = Muted, style = MaterialTheme.typography.labelSmall)
             }

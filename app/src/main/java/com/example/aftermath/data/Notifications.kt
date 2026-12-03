@@ -101,7 +101,9 @@ class Notifications @Inject constructor(
 
 class FinanceTick(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
-        (applicationContext as AftermathApp).refreshSurfaces()
+        val app = applicationContext as AftermathApp
+        app.automaticBackups.runWhenDue()
+        app.refreshSurfaces()
         return Result.success()
     }
 }
