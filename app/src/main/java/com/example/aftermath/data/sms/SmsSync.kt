@@ -8,10 +8,16 @@ import com.example.aftermath.core.database.SyncState
 import com.example.aftermath.data.Ledger
 import com.example.aftermath.domain.FinancialClock
 import java.util.concurrent.TimeUnit
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+
+private const val SMS_PROVIDER_SETTLE_MILLIS = 4_000L
+private const val SMS_PROVIDER_READY_AT = "smsProviderReadyAt"
 
 @Singleton
 class SmsSync @Inject constructor(
@@ -61,21 +67,57 @@ class SmsSync @Inject constructor(
 class SyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
         val app = applicationContext as AftermathApp
-        if (!app.sync.run(inputData.getBoolean("full", false))) return Result.retry()
-        app.ledger.initializePeriods()
-        app.refreshSurfaces(inputData.getBoolean("live", false))
-        return Result.success()
+        waitForSmsProvider(inputData.getLong(SMS_PROVIDER_READY_AT, 0))
+        return if (app.reconcileInbox(inputData.getBoolean("full", false), inputData.getBoolean("live", false))) {
+            Result.success()
+        } else {
+            Result.retry()
+        }
     }
 }
 
+internal suspend fun AftermathApp.reconcileReceivedSms(): Boolean {
+    val workManager = WorkManager.getInstance(this)
+    val fallback = SyncSchedule.scheduleSmsFallback(this)
+    val completed = withTimeoutOrNull(8_000L) {
+        // Let the SMS provider finish assembling and saving the message before reading the inbox.
+        delay(SMS_PROVIDER_SETTLE_MILLIS)
+        reconcileInbox(full = false, live = true)
+    } == true
+    if (completed) workManager.cancelWorkById(fallback)
+    return completed
+}
+
+private suspend fun waitForSmsProvider(readyAt: Long) {
+    if (readyAt > 0) delay((readyAt - System.currentTimeMillis()).coerceIn(0L, SMS_PROVIDER_SETTLE_MILLIS))
+}
+
+private suspend fun AftermathApp.reconcileInbox(full: Boolean, live: Boolean): Boolean {
+    if (!sync.run(full)) return false
+    ledger.initializePeriods()
+    refreshSurfaces(live)
+    return true
+}
+
 object SyncSchedule {
-    fun request(context: Context, full: Boolean = false, delaySeconds: Long = 0) {
+    fun request(context: Context, full: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
-            .setInputData(workDataOf("full" to full, "live" to (delaySeconds > 0))).build()
+            .setInputData(workDataOf("full" to full)).build()
         WorkManager.getInstance(context).enqueueUniqueWork(
             "sms-reconciliation", ExistingWorkPolicy.APPEND_OR_REPLACE, request
         )
+    }
+
+    internal fun scheduleSmsFallback(context: Context): UUID {
+        val request = OneTimeWorkRequestBuilder<SyncWorker>()
+            .setInitialDelay(10, TimeUnit.SECONDS)
+            .setInputData(workDataOf("live" to true))
+            .build()
+        // Let the receiver finish first. Keep a persistent recovery path if it times out or is interrupted.
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "sms-live-reconciliation", ExistingWorkPolicy.APPEND_OR_REPLACE, request
+        )
+        return request.id
     }
 
     fun periodic(context: Context) {
