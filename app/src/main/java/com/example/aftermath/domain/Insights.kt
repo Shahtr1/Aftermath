@@ -8,14 +8,13 @@ import java.time.YearMonth
 data class MonthRecord(val month: YearMonth, val debits: BigInteger, val credits: BigInteger, val count: Int) {
     val net: BigInteger get() = debits - credits
 }
-data class Forecast(val debits: BigInteger, val remaining: BigInteger, val exhausted: LocalDate?)
 data class InsightSummary(
     val months: List<MonthRecord>, val averageObservedDay: BigInteger?,
     val highest: DailyTotals?, val lowest: DailyTotals?, val weekday: Map<DayOfWeek, BigInteger>,
-    val forecast: Forecast?, val unusual: List<DailyTotals>,
+    val unusual: List<DailyTotals>,
     val estimatedBudget: BigInteger?, val projectedDebits: Map<Int, BigInteger>,
     val averageObservedMonth: BigInteger?, val monthChangePercent: BigInteger?,
-    val weekendChangePercent: BigInteger?, val sixMonthBudgetBalance: BigInteger?
+    val completedMonthsWithCoverage: List<MonthRecord>, val sixMonthBudgetBalance: BigInteger?
 )
 
 data class ObservedCharge(val description: String, val day: Long, val amount: Long)
@@ -28,7 +27,7 @@ object Insights {
         }
         return groups.values.mapNotNull { matches ->
             val monthly = matches.groupBy { YearMonth.from(LocalDate.ofEpochDay(it.day)) }
-            var best = emptyList<ObservedCharge>()
+            var latest: RecurringCharge? = null
             val current = mutableListOf<ObservedCharge>()
             for (rows in monthly.toSortedMap().values) {
                 val charge = rows.singleOrNull()
@@ -38,16 +37,21 @@ object Insights {
                     YearMonth.from(LocalDate.ofEpochDay(last.day)).plusMonths(1) ==
                     YearMonth.from(LocalDate.ofEpochDay(charge.day))
                 if (!consecutive) current.clear()
-                if (charge != null) current.add(charge)
-                if (current.size >= 3 && current.size >= best.size) best = current.toList()
+                if (charge != null) {
+                    current.add(charge)
+                    if (current.size >= 3) {
+                        latest = RecurringCharge(charge.description, charge.amount,
+                            LocalDate.ofEpochDay(charge.day), current.size)
+                    }
+                }
             }
-            best.lastOrNull()?.let { RecurringCharge(it.description, it.amount, LocalDate.ofEpochDay(it.day), best.size) }
+            latest
         }.sortedByDescending { it.lastObserved }
     }
 
     fun recentRecurringTotal(charges: List<RecurringCharge>, today: LocalDate): BigInteger? {
-        val previousMonth = YearMonth.from(today).minusMonths(1)
-        val recent = charges.filter { YearMonth.from(it.lastObserved) >= previousMonth }
+        val start = YearMonth.from(today).minusMonths(1).atDay(1)
+        val recent = charges.filter { it.lastObserved in start..today }
         return recent.takeIf { it.isNotEmpty() }?.fold(BigInteger.ZERO) { total, charge -> total + charge.amount.toBigInteger() }
     }
 
@@ -71,18 +75,6 @@ object Insights {
             val threshold = median * 3.toBigInteger()
             everydaySpending.filter { it.debits > threshold }.sortedByDescending { it.debits }.take(5)
         }
-        val current = grouped[YearMonth.from(today)].orEmpty()
-        val forecast = if (allowance != null && today.dayOfMonth >= 7 && current.size >= 3 &&
-            current.minOf { it.day }.dayOfMonth <= 3) {
-            val elapsed = today.dayOfMonth.toBigInteger()
-            val future = (allowance.everydayDebits * (allowance.daysLeft - 1).toBigInteger()) / elapsed
-            val until = if (allowance.everydayRemaining.signum() <= 0) today else if (allowance.everydayDebits.signum() > 0) {
-                val (full, remainder) = (allowance.everydayRemaining * elapsed).divideAndRemainder(allowance.everydayDebits)
-                val crossing = full + if (remainder.signum() > 0) BigInteger.ONE else BigInteger.ZERO
-                if (crossing < allowance.daysLeft.toBigInteger()) today.plusDays(crossing.toLong()) else null
-            } else null
-            Forecast(allowance.debits + allowance.bills.reserved + future, allowance.everydayRemaining - future, until)
-        } else null
         // Require observations near both edges of a contiguous run before projecting long-term debits.
         val observedMonths = months.associateBy { it.month }
         val recent = buildList {
@@ -106,20 +98,12 @@ object Insights {
         val projection = listOf(3, 6, 12).filter { it <= recentDebits.size }
             .associateWith { sum(recentDebits.take(it)) }
         val monthChange = if (recentDebits.size >= 2) percentChange(recentDebits[0], recentDebits[1]) else null
-        val (weekends, weekdays) = days.partition {
-            it.day.dayOfWeek == DayOfWeek.SATURDAY || it.day.dayOfWeek == DayOfWeek.SUNDAY
-        }
-        val weekendChange = if (weekends.size >= 2 && weekdays.size >= 5) {
-            val weekendTotal = sum(weekends.map { it.debits }) * weekdays.size.toBigInteger()
-            val weekdayTotal = sum(weekdays.map { it.debits }) * weekends.size.toBigInteger()
-            percentChange(weekendTotal, weekdayTotal)
-        } else null
         val sixMonthBalance = projection[6]?.let { projected ->
             recurringBudget?.let { it.toBigInteger() * 6.toBigInteger() - projected }
         }
         return InsightSummary(months, average, spending.maxByOrNull { it.debits },
-            spending.minByOrNull { it.debits }, weekday, forecast, unusual, recommendation, projection, monthlyAverage,
-            monthChange, weekendChange, sixMonthBalance)
+            spending.minByOrNull { it.debits }, weekday, unusual, recommendation, projection, monthlyAverage,
+            monthChange, recent, sixMonthBalance)
     }
 
     private fun percentChange(value: BigInteger, baseline: BigInteger): BigInteger? =

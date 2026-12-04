@@ -28,6 +28,7 @@ private val colors = darkColorScheme(
     primary = Color(0xFFF2F2F2), onPrimary = Ink, background = Ink, surface = Surface,
     onBackground = Color(0xFFF2F2F2), onSurface = Color(0xFFF2F2F2), onSurfaceVariant = Muted,
     surfaceVariant = Color(0xFF252626), outline = Color(0xFF686C69), outlineVariant = Line, error = Signal, onError = Ink,
+    errorContainer = Color(0xFF43292A), onErrorContainer = Color(0xFFF6D8D9),
     surfaceContainerLow = Surface, surfaceContainer = Color(0xFF202120), surfaceContainerHigh = Color(0xFF242524),
     surfaceContainerHighest = Color(0xFF2B2D2B), secondary = AppCredit,
     secondaryContainer = Color(0xFF29372F), onSecondaryContainer = Color(0xFFDBEBDF)

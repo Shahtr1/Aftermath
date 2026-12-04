@@ -207,7 +207,6 @@ private fun Home(vm: FinanceViewModel, dashboard: Dashboard?, grant: () -> Unit,
             if (dashboard?.recent.isNullOrEmpty()) Empty("No transactions found")
             dashboard?.recent?.forEach { EntryRow(it) { open(it.id) } }
         }
-        Section(vm, "home.forecast", "Month-end forecast", true, icon = FinanceIcon.TrendUp) { ForecastBlock(vm, dashboard) }
     }
 }
 
@@ -221,14 +220,18 @@ private val BudgetPace.displayLabel: String
     }
 
 @Composable
-private fun AllowancePanel(day: LocalDate, allowance: Allowance?) {
-    val surface = MaterialTheme.colorScheme.surface
-    val gradient = Brush.verticalGradient(listOf(MaterialTheme.colorScheme.secondaryContainer, surface))
-    Surface(shape = MaterialTheme.shapes.extraLarge, border = BorderStroke(1.dp, Line), color = surface) {
+internal fun AllowancePanel(day: LocalDate, allowance: Allowance?) {
+    val indicator = BudgetEngine.dailyAllowanceIndicator(allowance)
+    val colors = MaterialTheme.colorScheme
+    val warning = indicator.warning != null
+    val gradientStart = if (warning) colors.errorContainer else colors.secondaryContainer
+    val dateColor = if (warning) colors.onErrorContainer else colors.onSecondaryContainer
+    val gradient = Brush.verticalGradient(listOf(gradientStart, colors.surface))
+    Surface(shape = MaterialTheme.shapes.extraLarge, border = BorderStroke(1.dp, Line), color = colors.surface) {
         Column(Modifier.fillMaxWidth().background(gradient).padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(day.format(dateFormat), color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    Text(day.format(dateFormat), color = dateColor,
                         style = MaterialTheme.typography.labelMedium)
                     Text("Available to spend today", style = MaterialTheme.typography.titleLarge)
                 }
@@ -238,7 +241,7 @@ private fun AllowancePanel(day: LocalDate, allowance: Allowance?) {
                     text = { Text("Aftermath takes the budget left after reserving for unpaid planned bills, divides it across the remaining days, and subtracts today’s everyday spending. The dots show how much of today’s allowance is still available.") },
                     confirmButton = { TextButton(onClick = { info = false }) { Text("Close") } })
             }
-            AllowanceGauge(allowance)
+            AllowanceGauge(allowance, indicator)
             if (allowance != null) {
                 HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 4.dp), color = Line)
                 Metric("Tomorrow’s estimate", allowance.tomorrow?.let(Money::display) ?: "—")

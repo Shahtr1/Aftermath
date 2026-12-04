@@ -56,7 +56,7 @@ class PlannedBillsTest {
         assertEquals(50_000.toBigInteger(), allowance.tomorrow)
     }
 
-    @Test fun forecastCountsPaidAndUnpaidBillsOnceAndUnusualUsesEverydaySpending() {
+    @Test fun unusualSpendingExcludesTheCoveredPortionOfBills() {
         val today = april.withDayOfMonth(10)
         val days = listOf(total(1, 1_200_000)) + (2..10).map { total(it, 10_000) }
         val allowance = BudgetEngine.calculate(3_000_000, null, today, days,
@@ -65,8 +65,5 @@ class PlannedBillsTest {
         assertEquals(1_290_000.toBigInteger(), summary.months.single().debits)
         assertEquals(1_200_000.toBigInteger(), summary.highest?.debits)
         assertTrue(summary.unusual.isEmpty())
-        assertEquals(1_770_000.toBigInteger(), summary.forecast?.debits)
-        assertEquals(1_230_000.toBigInteger(), summary.forecast?.remaining)
-        assertNull(summary.forecast?.exhausted)
     }
 }

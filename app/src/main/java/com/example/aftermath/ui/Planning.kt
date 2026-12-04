@@ -119,30 +119,17 @@ fun BudgetForm(vm: FinanceViewModel, month: YearMonth, dashboard: Dashboard?, cl
 @Composable
 private fun rememberInsights(vm: FinanceViewModel, dashboard: Dashboard?): InsightSummary? {
     val account = dashboard?.config?.accountId
-    val history by remember(account) {
-        if (account == null) flowOf(emptyList()) else vm.ledger.observeAnalytics(account)
-    }.collectAsStateWithLifecycle(emptyList())
-    val summary by produceState<InsightSummary?>(null, dashboard?.allowance, dashboard?.day, dashboard?.config?.recurring, history) {
-        value = withContext(Dispatchers.Default) {
-            Insights.summarize(history, dashboard?.day ?: vm.ledger.today(), dashboard?.allowance, dashboard?.config?.recurring)
+    val today = dashboard?.day ?: vm.ledger.today()
+    return key(account, today) {
+        val history by remember {
+            if (account == null) flowOf(emptyList()) else vm.ledger.observeAnalytics(account)
+        }.collectAsStateWithLifecycle(emptyList())
+        val summary by produceState<InsightSummary?>(null, dashboard?.allowance, dashboard?.config?.recurring, history) {
+            value = withContext(Dispatchers.Default) {
+                Insights.summarize(history, today, dashboard?.allowance, dashboard?.config?.recurring)
+            }
         }
-    }
-    return summary
-}
-
-@Composable
-fun ForecastBlock(vm: FinanceViewModel, dashboard: Dashboard?) {
-    ForecastDetails(rememberInsights(vm, dashboard)?.forecast)
-}
-
-@Composable
-private fun ForecastDetails(forecast: Forecast?) {
-    if (forecast == null) Empty("Insufficient current-month history for a forecast")
-    else {
-        Metric("Estimated month-end debits", Money.display(forecast.debits),
-            "Includes recorded spending and unpaid planned bills, then projects the everyday spending rate over the remaining days.")
-        Metric("Estimated budget remaining", Money.display(forecast.remaining))
-        forecast.exhausted?.let { Metric("Estimated exhaustion", it.format(dateFormat)) }
+        summary
     }
 }
 
@@ -155,18 +142,7 @@ fun InsightsPage(vm: FinanceViewModel, dashboard: Dashboard?) {
     val recurringTotal = remember(recurring, today) { Insights.recentRecurringTotal(recurring, today) }
     Page {
         SpendingChart(summary?.months.orEmpty(), YearMonth.from(today))
-        FinancialInsightsPanel(summary, recurringTotal, today, account != null)
-        Section(vm, "insight.forecast", "Month-end forecast", true, icon = FinanceIcon.TrendUp) { ForecastDetails(summary?.forecast) }
-        Section(vm, "insight.months", "Monthly activity") {
-            if (summary?.months.isNullOrEmpty()) Empty("No available spending account history")
-            summary?.months?.forEach { month ->
-                Text(month.month.format(monthFormat), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 14.dp))
-                Metric("Debits", Money.display(month.debits))
-                Metric("Credits", Money.display(month.credits))
-                Metric("Net spending", Money.display(month.net), "Included debits minus included credits.")
-                Text("${month.count} observed transactions", color = Muted)
-            }
-        }
+        FinancialInsightsPanel(summary, recurringTotal, account != null)
         Section(vm, "insight.projections", "Longer-term forecasts") {
             if (summary?.estimatedBudget == null) Empty("At least three recent months with broad observed coverage are needed.")
             summary?.estimatedBudget?.let {
@@ -186,74 +162,62 @@ fun InsightsPage(vm: FinanceViewModel, dashboard: Dashboard?) {
                 Text("Last observed ${charge.lastObserved.format(dateFormat)}", color = Muted)
             }
         }
-        Section(vm, "insight.diagnostics", "Financial diagnostics") {
-            summary?.averageObservedMonth?.let {
-                Metric("Average observed month", Money.display(it), "Average recorded debits across months with activity, including partial months.")
-            }
-            summary?.averageObservedDay?.let {
-                Metric("Average observed day", Money.display(it), "Average debits across dates with at least one included transaction.")
-            }
-            summary?.highest?.let { Metric("Highest · ${it.day.format(dateFormat)}", Money.display(it.debits)) }
-            summary?.lowest?.let { Metric("Lowest · ${it.day.format(dateFormat)}", Money.display(it.debits)) }
-            summary?.weekday?.toSortedMap()?.forEach { (day, amount) -> Metric(day.toString().lowercase().replaceFirstChar { it.uppercase() }, Money.display(amount)) }
-            summary?.unusual?.forEach { Metric("Unusual · ${it.day.format(dateFormat)}", Money.display(it.debits),
-                "Observed debits on this date were more than three times the median spending day.") }
-        }
     }
 }
 
 @Composable
 private fun FinancialInsightsPanel(
-    summary: InsightSummary?, recurringTotal: BigInteger?, today: LocalDate, hasAccount: Boolean
+    summary: InsightSummary?, recurringTotal: BigInteger?, hasAccount: Boolean
 ) {
-    val previousMonth = YearMonth.from(today).minusMonths(1)
+    val coveredMonths = summary?.completedMonthsWithCoverage.orEmpty()
+    val recentMonth = coveredMonths.firstOrNull()
+    val baselineMonth = coveredMonths.getOrNull(1)
     val monthChange = summary?.monthChangePercent
-    val trend = when (monthChange?.signum()) {
+    val direction = monthChange?.signum() ?: if (recentMonth != null && baselineMonth != null) {
+        recentMonth.debits.compareTo(baselineMonth.debits)
+    } else null
+    val trend = when (direction) {
         -1 -> "Spending is decreasing"
         1 -> "Spending is increasing"
         0 -> "Spending is steady"
         else -> "Spending trend"
     }
-    val comparisonMonths = "${previousMonth.format(monthFormat)} vs ${previousMonth.minusMonths(1).format(monthFormat)}"
-    val trendDetail = monthChange?.let {
-        when (it.signum()) {
-            -1 -> "${it.abs()}% lower recorded spending. $comparisonMonths."
-            1 -> "$it% higher recorded spending. $comparisonMonths."
-            else -> "Recorded spending was within 1%. $comparisonMonths."
+    val trendDetail = if (recentMonth != null && baselineMonth != null) {
+        val comparisonMonths = "${recentMonth.month.format(monthFormat)} vs ${baselineMonth.month.format(monthFormat)}"
+        val comparison = when {
+            recentMonth.debits == baselineMonth.debits -> "Same recorded spending"
+            monthChange == null -> "${Money.display(recentMonth.debits)} vs ${Money.display(baselineMonth.debits)} in recorded debits"
+            monthChange.signum() < 0 -> "${monthChange.abs()}% lower recorded spending"
+            monthChange.signum() > 0 -> "$monthChange% higher recorded spending"
+            else -> "Recorded spending was within 1%"
         }
-    } ?: "Two completed months with broad observed activity are needed."
-    val weekendDetail = summary?.weekendChangePercent?.let {
-        when (it.signum()) {
-            -1 -> "${it.abs()}% lower spending per observed weekend day than weekday."
-            1 -> "$it% higher spending per observed weekend day than weekday."
-            else -> "Recorded spending per observed weekend day and weekday was within 1%."
-        }
-    } ?: "More observed weekend and weekday activity is needed."
+        "$comparison. $comparisonMonths."
+    } else "Needs two consecutive completed months with broad recorded activity."
     val projection = summary?.sixMonthBudgetBalance
     val projectedDebits = summary?.projectedDebits?.get(6)
     val projectionDetail = when {
-        projection == null && projectedDebits != null -> "${Money.display(projectedDebits)} in estimated spending over six months."
-        projection == null -> "Six months with broad observed activity are needed."
-        projection.signum() < 0 -> "${Money.display(projection.abs())} in potential budget overspend over six months, excluding credits."
-        else -> "${Money.display(projection)} in potential unused budget over six months, excluding credits."
+        projectedDebits == null -> "Needs six consecutive completed months with broad recorded activity."
+        projection == null -> "${Money.display(projectedDebits)} estimated from the last six months of recorded debits."
+        projection.signum() < 0 -> "${Money.display(projection.abs())} over recurring budget if recent debits repeat."
+        projection.signum() > 0 -> "${Money.display(projection)} under recurring budget if recent debits repeat."
+        else -> "Recent debits match six months of your recurring budget."
     }
     FinancialPanel {
         Text("Financial insights", style = MaterialTheme.typography.titleLarge)
         if (!hasAccount) {
             Empty("Choose a spending account to see its financial insights.")
         } else {
-            InsightRow(when (monthChange?.signum()) {
+            InsightRow(when (direction) {
                 -1 -> FinanceIcon.TrendDown
                 1 -> FinanceIcon.TrendUp
                 else -> FinanceIcon.Insights
             }, trend, trendDetail)
-            InsightRow(FinanceIcon.Calendar, "Weekend spending", weekendDetail)
             InsightRow(FinanceIcon.Refresh, "Recurring expenses", recurringTotal?.let {
-                "${Money.display(it)} in likely monthly payments, based on recent recurring debits."
+                "${Money.display(it)} per month estimated from recent recurring debits."
             } ?: "No recent monthly payment patterns found.")
             InsightRow(FinanceIcon.Target, "Recommended budget", summary?.estimatedBudget?.let {
-                "${Money.display(it)} based on the median spending of recent months."
-            } ?: "At least three months with broad observed activity are needed.")
+                "${Money.display(it)} per month, the median of ${coveredMonths.size} months of recorded debits."
+            } ?: "Needs three consecutive completed months with broad recorded activity.")
             InsightRow(FinanceIcon.TrendUp, "Six-month projection", projectionDetail)
         }
     }

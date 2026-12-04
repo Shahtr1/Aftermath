@@ -16,14 +16,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import com.example.aftermath.R
 import com.example.aftermath.domain.Allowance
-import com.example.aftermath.domain.BudgetEngine
 import com.example.aftermath.domain.DailyAllowanceIndicator
 import com.example.aftermath.domain.DailyAllowanceWarning
 import com.example.aftermath.domain.Money
@@ -32,6 +35,7 @@ import com.example.aftermath.ui.theme.Line
 import com.example.aftermath.ui.theme.Muted
 import com.example.aftermath.ui.theme.Signal
 import com.example.aftermath.ui.theme.SignalTrack
+import java.io.File
 
 @Composable
 internal fun FinancialPanel(padding: Dp = 16.dp, content: @Composable ColumnScope.() -> Unit) {
@@ -46,8 +50,7 @@ internal fun FinancialPanel(padding: Dp = 16.dp, content: @Composable ColumnScop
 }
 
 @Composable
-internal fun AllowanceGauge(allowance: Allowance?) {
-    val indicator = BudgetEngine.dailyAllowanceIndicator(allowance)
+internal fun AllowanceGauge(allowance: Allowance?, indicator: DailyAllowanceIndicator) {
     val active = if (indicator.warning == null) MaterialTheme.colorScheme.onSurface else Signal
     val inactive = if (indicator.warning == null) MaterialTheme.colorScheme.outline else SignalTrack
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -99,9 +102,18 @@ internal val DailyAllowanceWarning.label: String
         DailyAllowanceWarning.EXHAUSTED -> "No daily allowance left"
     }
 
+private val pageHeadingFont by lazy {
+    val nothingFont = File("/system/fonts/Ndot-57.otf")
+    val systemFamily = if (nothingFont.isFile) runCatching { FontFamily(Font(nothingFont)) }.getOrNull() else null
+    systemFamily ?: FontFamily(Font(R.font.doto, variationSettings = FontVariation.Settings(
+        FontVariation.weight(600), FontVariation.Setting("ROND", 100f)
+    )))
+}
+
 @Composable
 internal fun PageHeading(title: String) {
-    Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+    Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium,
+        fontFamily = pageHeadingFont, fontWeight = FontWeight.Normal)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
