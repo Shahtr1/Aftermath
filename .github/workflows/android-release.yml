@@ -81,7 +81,7 @@ jobs:
             --out "$RUNNER_TEMP/Aftermath.apk" "$RUNNER_TEMP/aftermath-aligned.apk"
           "$tools/apksigner" verify --verbose "$RUNNER_TEMP/Aftermath.apk"
 
-      - name: Prepare draft GitHub Release
+      - name: Publish GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -89,15 +89,16 @@ jobs:
           RELEASE_COMMIT: ${{ steps.version.outputs.commit }}
         run: |
           apk="$RUNNER_TEMP/Aftermath.apk"
-          if release=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets); then
-            if ! jq -e '.isDraft' <<< "$release" >/dev/null; then
-              echo "::error::$RELEASE_TAG has already been published. Bump the version before preparing another release."
+          if is_draft=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft'); then
+            if [[ "$is_draft" != true ]]; then
+              echo "::error::$RELEASE_TAG has already been published. Bump the version before releasing again."
               exit 1
             fi
-            if ! jq -e '.assets[] | select(.name == "Aftermath.apk")' <<< "$release" >/dev/null; then
-              gh release upload "$RELEASE_TAG" "$apk" --repo "$GITHUB_REPOSITORY"
-            fi
+            gh release upload "$RELEASE_TAG" "$apk" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$RELEASE_TAG" --draft=false --target "$RELEASE_COMMIT" --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$RELEASE_TAG" "$apk" --draft --target "$RELEASE_COMMIT" \
+            gh release create "$RELEASE_TAG" "$apk" --target "$RELEASE_COMMIT" \
               --generate-notes --repo "$GITHUB_REPOSITORY"
           fi
+          release_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG"
+          printf 'Published [%s](%s) with `Aftermath.apk`.\n' "$RELEASE_TAG" "$release_url" >> "$GITHUB_STEP_SUMMARY"
