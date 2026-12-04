@@ -33,7 +33,7 @@ Add these repository secrets under **Settings → Secrets and variables → Acti
 
 On PowerShell, copy the encoded keystore with `[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path 'release.jks').Path)) | Set-Clipboard`. Paste it directly into GitHub Actions secrets.
 
-Push a tag matching the app version, such as `v1.0.0`, to build, sign, and publish the APK. Keep the same key for subsequent releases so Android can install them as updates.
+In **Actions → Android release**, choose **Run workflow** on the branch containing the version to release. This prepares a draft with the signed APK. Open the draft under **Releases**, review it, and choose **Publish release** when it is ready. Keep the same signing key for subsequent releases so Android can install them as updates.
 
 ## Architecture and data
 
