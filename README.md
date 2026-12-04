@@ -2,6 +2,8 @@
 
 Aftermath is a native Android budget ledger. It processes supported ICICI SMS locally, derives monthly balances and daily spending allowance in paise, and preserves the underlying records for review, correction and recovery.
 
+Published builds include a signed `Aftermath.apk` under Assets on [GitHub Releases](https://github.com/Shahtr1/Aftermath/releases). Aftermath is available under the [MIT License](LICENSE).
+
 ## Build
 
 Install Android SDK Platform 37.1 and the current platform tools. The checked-in Gradle wrapper uses Gradle 9.6.0 and selects a JDK 25 daemon. The app compiles and targets Android 37 (compile SDK 37.1) and runs on API 31 or newer.
@@ -17,6 +19,21 @@ Install Android SDK Platform 37.1 and the current platform tools. The checked-in
 The [version catalog](gradle/libs.versions.toml) pins Kotlin 2.4.20, KSP 2.3.14, AGP 9.5.3, Compose BOM 2026.12.00, Room 2.8.5, Hilt 2.60.1, Navigation 2.10.2, WorkManager 2.12.0, DataStore 1.3.0, Glance 1.2.0, AndroidX Biometric 1.4.0, Coroutines 1.11.0, SQLCipher 4.21.0, and test libraries. Build dependency downloads are separate from the offline runtime.
 
 The connected test command keeps the APKs installed after verification. Removing that option can uninstall Aftermath and erase its local data.
+
+## Releases
+
+Add these repository secrets under **Settings → Secrets and variables → Actions**.
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | The release JKS file encoded as Base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | The keystore password |
+| `ANDROID_KEY_ALIAS` | The signing key alias |
+| `ANDROID_KEY_PASSWORD` | The signing key password |
+
+On PowerShell, copy the encoded keystore with `[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path 'release.jks').Path)) | Set-Clipboard`. Paste it directly into GitHub Actions secrets.
+
+Push a tag matching the app version, such as `v1.0.0`, to build, sign, and publish the APK. Keep the same key for subsequent releases so Android can install them as updates.
 
 ## Architecture and data
 

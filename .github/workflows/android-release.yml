@@ -1,0 +1,87 @@
+name: Android release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-37.1 build-tools;36.1.0'
+
+      - name: Build release APK
+        run: bash ./gradlew :app:assembleRelease
+
+      - name: Check the APK version
+        shell: bash
+        run: |
+          metadata=app/build/outputs/apk/release/output-metadata.json
+          version_name=$(jq -er '.elements[0].versionName' "$metadata")
+          if [[ "$GITHUB_REF_NAME" != "v$version_name" ]]; then
+            echo "::error::Release tag $GITHUB_REF_NAME must match the APK version v$version_name."
+            exit 1
+          fi
+
+      - name: Sign and verify the release APK
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for secret in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!secret}" ]]; then
+              echo "::error::Missing Actions secret $secret."
+              exit 1
+            fi
+          done
+
+          tools="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/build-tools/36.1.0"
+          keystore=$(mktemp "$RUNNER_TEMP/aftermath-key.XXXXXX")
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+
+          "$tools/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aftermath-aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$RUNNER_TEMP/Aftermath.apk" "$RUNNER_TEMP/aftermath-aligned.apk"
+          "$tools/apksigner" verify --verbose "$RUNNER_TEMP/Aftermath.apk"
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk="$RUNNER_TEMP/Aftermath.apk"
+          if release=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets); then
+            if ! jq -e '.assets[] | select(.name == "Aftermath.apk")' <<< "$release" >/dev/null; then
+              gh release upload "$GITHUB_REF_NAME" "$apk" --repo "$GITHUB_REPOSITORY"
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" "$apk" --verify-tag --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi
