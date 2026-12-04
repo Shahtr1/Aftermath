@@ -4,12 +4,14 @@ import androidx.room.*
 import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
+private const val PENDING_SMS_STATUSES = "('PENDING', 'WAITING_FOR_INBOX', 'BLOCKED_PERMISSION', 'RETRYING')"
+
 @Database(
     entities = [Account::class, SmsRecord::class, Entry::class, EntryRevision::class, Review::class,
         Tombstone::class, BudgetPeriod::class, BudgetRevision::class, Configuration::class, SyncState::class,
-        PlannedBill::class, PlannedBillPayment::class],
-    version = 2,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+        PlannedBill::class, PlannedBillPayment::class, PendingSmsAlert::class],
+    version = 3,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
     exportSchema = true
 )
 abstract class LedgerDatabase : RoomDatabase() {
@@ -101,4 +103,34 @@ interface LedgerDao {
     @Query("SELECT * FROM sync_state WHERE id = 1") suspend fun sync(): SyncState?
     @Query("SELECT * FROM sync_state WHERE id = 1") fun observeSync(): Flow<SyncState?>
     @Upsert suspend fun saveSync(state: SyncState)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertSmsAlert(alert: PendingSmsAlert): Long
+
+    @Query("SELECT * FROM sms_alerts WHERE id = :id")
+    suspend fun smsAlert(id: String): PendingSmsAlert?
+
+    @Query("SELECT * FROM sms_alerts WHERE status IN $PENDING_SMS_STATUSES ORDER BY receivedAt, id")
+    suspend fun pendingSmsAlerts(): List<PendingSmsAlert>
+
+    @Query("SELECT * FROM sms_alerts WHERE providerId = :providerId AND status NOT IN $PENDING_SMS_STATUSES LIMIT 1")
+    suspend fun completedSmsAlertForProvider(providerId: Long): PendingSmsAlert?
+
+    @Update
+    suspend fun updateSmsAlert(alert: PendingSmsAlert)
+
+    @Query("DELETE FROM sms_alerts WHERE status NOT IN $PENDING_SMS_STATUSES AND updatedAt < :before")
+    suspend fun deleteFinishedSmsAlerts(before: Long)
+
+    @Query("""
+        UPDATE sms_alerts SET status = 'EXPIRED', updatedAt = :checkedAt
+        WHERE status IN $PENDING_SMS_STATUSES AND receivedAt < :before
+    """)
+    suspend fun markUnavailableSmsAlerts(before: Long, checkedAt: Long)
+
+    @Query("SELECT * FROM sms_alerts ORDER BY receivedAt DESC, id LIMIT 5")
+    fun observeLatestSmsAlerts(): Flow<List<PendingSmsAlert>>
+
+    @Query("SELECT COUNT(*) FROM sms_alerts WHERE status IN $PENDING_SMS_STATUSES")
+    fun observePendingSmsAlertCount(): Flow<Int>
 }

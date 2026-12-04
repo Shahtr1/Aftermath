@@ -147,3 +147,17 @@ data class SyncState(
     val status: String = "Waiting for SMS access",
     val lastSuccess: Long? = null
 )
+
+@Entity(
+    tableName = "sms_alerts",
+    indices = [Index("receivedAt"), Index("providerId")]
+)
+data class PendingSmsAlert(
+    @PrimaryKey val id: String,
+    val contentKey: String,
+    val sentAt: Long?,
+    val receivedAt: Long,
+    val status: String = "PENDING",
+    val updatedAt: Long,
+    val providerId: Long? = null
+)

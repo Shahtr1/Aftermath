@@ -16,13 +16,23 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.aftermath.AftermathApp
 import com.example.aftermath.data.Dashboard
+import com.example.aftermath.domain.financialZone
 import com.example.aftermath.feature.FinanceViewModel
 import com.example.aftermath.ui.theme.Muted
 import com.example.aftermath.ui.theme.Line
 import com.example.aftermath.widget.FinanceWidgetReceiver
 import com.example.aftermath.widget.SpendingHeatWidgetReceiver
+import java.time.Instant
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val syncTimeFormat = DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm:ss", Locale.ENGLISH)
+    .withZone(financialZone)
+
+private fun syncTime(value: Long): String = syncTimeFormat.format(Instant.ofEpochMilli(value))
 
 @Composable
 fun SettingsPage(vm: FinanceViewModel, grant: () -> Unit, grantNotifications: () -> Unit,
@@ -62,7 +72,8 @@ fun SettingsPage(vm: FinanceViewModel, grant: () -> Unit, grantNotifications: ()
                     context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
                 }) { Text("Open Android app permissions") }
             }
-            Metric("Last successful sync", sync?.lastSuccess?.let(::timestamp) ?: "—")
+            Metric("Last successful sync", sync?.lastSuccess?.let(::syncTime) ?: "—")
+            SyncActivity(vm)
             Metric("Messages scanned", (sync?.scanned ?: 0).toString())
             Metric("Relevant messages identified", ((sync?.imported ?: 0) + (sync?.reviewed ?: 0) + (sync?.duplicates ?: 0)).toString())
             Metric("Transactions imported", (sync?.imported ?: 0).toString())
@@ -112,6 +123,47 @@ fun SettingsPage(vm: FinanceViewModel, grant: () -> Unit, grantNotifications: ()
         }
         Metric("Aftermath", "1.0")
     }
+}
+
+@Composable
+private fun SyncActivity(vm: FinanceViewModel) {
+    val app = LocalContext.current.applicationContext as AftermathApp
+    val alerts by remember(vm) { vm.ledger.dao.observeLatestSmsAlerts() }
+        .collectAsStateWithLifecycle(emptyList())
+    val pending by remember(vm) { vm.ledger.dao.observePendingSmsAlertCount() }
+        .collectAsStateWithLifecycle(0)
+    val widgetRefresh by remember(app) { app.observeWidgetRefreshRequestedAt() }
+        .collectAsStateWithLifecycle(null)
+    Metric("Pending SMS alerts", pending.toString())
+    Metric("Widget refresh requested", widgetRefresh?.let(::syncTime) ?: "—")
+    if (alerts.isNotEmpty()) {
+        Text("Recent SMS alerts", style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(top = 8.dp))
+    }
+    alerts.forEach { alert ->
+        Column(Modifier.padding(vertical = 4.dp)) {
+            Text(syncAlertStatus(alert.status), style = MaterialTheme.typography.bodyMedium)
+            Text("Received ${syncTime(alert.receivedAt)}", color = Muted,
+                style = MaterialTheme.typography.bodySmall)
+            if (alert.updatedAt != alert.receivedAt) {
+                Text("Updated ${syncTime(alert.updatedAt)}", color = Muted,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+private fun syncAlertStatus(status: String): String = when (status) {
+    "PENDING" -> "Pending"
+    "WAITING_FOR_INBOX" -> "Waiting for inbox"
+    "BLOCKED_PERMISSION" -> "Waiting for SMS permission"
+    "RETRYING" -> "Retry pending"
+    "IMPORTED" -> "Imported"
+    "DUPLICATE" -> "Already handled"
+    "REVIEW" -> "Needs review"
+    "IGNORED" -> "Ignored"
+    "EXPIRED" -> "Message unavailable"
+    else -> "Status unavailable"
 }
 
 @Composable

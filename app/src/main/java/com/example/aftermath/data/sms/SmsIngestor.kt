@@ -22,6 +22,8 @@ class SmsIngestor @Inject constructor(
     private val parsers: List<BankSmsParser> = listOf(icici)
     private val dao get() = db.ledger()
 
+    internal fun supports(sender: String): Boolean = parsers.any { it.supports(sender) }
+
     suspend fun ingest(message: BankSms): IngestOutcome {
         val parser = parsers.firstOrNull { it.supports(message.sender) } ?: return IngestOutcome.IGNORED
         val parsed = parser.parse(message)

@@ -96,6 +96,8 @@ class BackupFiles @Inject constructor(
             }
             tables.asReversed().forEach { sql.execSQL("DELETE FROM $it") }
             sql.execSQL("DELETE FROM sync_state")
+            // The restored ledger can reclassify completed alerts while pending receipts stay queued.
+            db.ledger().deleteFinishedSmsAlerts(Long.MAX_VALUE)
             tables.forEach { table ->
                 val names = columns.getValue(table)
                 val insert = "INSERT INTO $table (${names.joinToString(",")}) VALUES (${names.joinToString(",") { "?" }})"

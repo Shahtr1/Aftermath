@@ -18,6 +18,8 @@ import com.example.aftermath.data.backup.AutomaticBackups
 import com.example.aftermath.widget.FinanceWidget
 import com.example.aftermath.widget.SpendingHeatWidget
 import com.example.aftermath.widget.WidgetRefreshReceiver
+import com.example.aftermath.widget.hasAftermathWidgets
+import com.example.aftermath.widget.widgetRefreshFor
 import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -44,12 +46,15 @@ class AftermathApp : Application() {
 
     private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val widgetRefreshes = MutableStateFlow(0L)
+    internal val widgetRefresh by lazy { widgetRefreshFor(this) }
 
     fun observeWidgetDate() = widgetRefreshes.map { ledger.today() }.distinctUntilChanged()
 
     fun observeWidgetPrivacy() = preferences.values
         .map { it[booleanPreferencesKey("widget.private")] != false }
         .distinctUntilChanged()
+
+    fun observeWidgetRefreshRequestedAt() = widgetRefresh.observeRequestedAt()
 
     @OptIn(FlowPreview::class)
     override fun onCreate() {
@@ -75,7 +80,11 @@ class AftermathApp : Application() {
         }
     }
 
-    internal suspend fun refreshWidgets() {
+    internal suspend fun refreshWidgets(alertId: String? = null) {
+        if (hasAftermathWidgets(this)) widgetRefresh.request(alertId)
+    }
+
+    internal suspend fun dispatchWidgetRefresh() {
         widgetRefreshes.update { it + 1 }
         FinanceWidget().updateAll(this)
         SpendingHeatWidget().updateAll(this)
