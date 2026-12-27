@@ -18,11 +18,15 @@ val Muted = Color(0xFFA5A5A5)
 val Signal = Color(0xFFFF6767)
 val SignalTrack = Color(0xFF763739)
 internal val SpendingHeatColors = listOf(
-    Color(0xFF25252B), Color(0xFF482A32), Color(0xFF713641), Color(0xFFA33E50), Color(0xFFEF808D)
+    Color(0xFF282828), Color(0xFFA13848), Color(0xFFEC7376), Color(0xFFFFE4DC)
 )
+internal val SpendingHeatLabels = listOf("No spending", "Low", "Medium", "High")
 val Line = Color(0xFF303030)
 internal val AppCredit = Color(0xFFB9D8C0)
 internal val AppDebit = Color(0xFFEFB2BA)
+
+internal fun spendingHeatContentColor(level: Int, lightColor: Color): Color =
+    if (level >= 2) Ink else lightColor
 
 private val colors = darkColorScheme(
     primary = Color(0xFFF2F2F2), onPrimary = Ink, background = Ink, surface = Surface,

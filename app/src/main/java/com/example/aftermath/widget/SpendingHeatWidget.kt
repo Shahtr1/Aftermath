@@ -52,9 +52,10 @@ import com.example.aftermath.data.Ledger
 import com.example.aftermath.data.dailyTotals
 import com.example.aftermath.domain.Direction
 import com.example.aftermath.domain.SpendingHeatMap
-import com.example.aftermath.ui.theme.Ink
 import com.example.aftermath.ui.theme.Muted
 import com.example.aftermath.ui.theme.SpendingHeatColors
+import com.example.aftermath.ui.theme.SpendingHeatLabels
+import com.example.aftermath.ui.theme.spendingHeatContentColor
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle as DateTextStyle
@@ -129,12 +130,12 @@ private fun CalendarContent(heatMap: SpendingHeatMap, today: LocalDate) {
             (gridWidth * scale).toInt().coerceAtLeast(1), (height.value * scale).toInt().coerceAtLeast(1))
     }
     val dayDescriptions = (1..month.lengthOfMonth()).mapNotNull { day ->
-        heatMap.intensity(day).takeIf { it > 0 }?.let { "$day: $it of 4" }
+        heatMap.intensity(day).takeIf { it > 0 }?.let { "$day: ${SpendingHeatLabels[it]}" }
     }.joinToString()
     val description = buildString {
         append("$title calendar.")
         if (highlightedDay != null) append(" Today is $highlightedDay.")
-        if (dayDescriptions.isNotEmpty()) append(" Spending intensity by date. $dayDescriptions")
+        if (dayDescriptions.isNotEmpty()) append(" Spending intensity by date, relative to this month. $dayDescriptions")
         else if (month <= currentMonth) append(" No debits observed.")
     }
     Column(GlanceModifier.fillMaxSize().background(WidgetBackground).padding(10.dp)) {
@@ -181,22 +182,23 @@ private fun renderHeatMap(heatMap: SpendingHeatMap, today: Int?, lastActiveDay: 
                     val level = heatMap.intensity(day)
                     val x = (column + .5f) * columnWidth
                     val y = headerHeight + (week + .5f) * rowHeight
-                    if (day <= lastActiveDay) {
+                    val isActiveDay = day <= lastActiveDay
+                    if (isActiveDay) {
                         paint.color = SpendingHeatColors[level].toArgb()
                         canvas.drawCircle(x, y, radius, paint)
+                    }
+                    paint.color = if (isActiveDay) {
+                        spendingHeatContentColor(level, WidgetForeground).toArgb()
+                    } else {
+                        0xFF808087.toInt()
                     }
                     if (day == today) {
                         paint.style = Paint.Style.STROKE
                         paint.strokeWidth = minOf(2.8f, radius * .2f)
-                        paint.color = WidgetForeground.toArgb()
-                        canvas.drawCircle(x, y, radius - paint.strokeWidth / 2f, paint)
+                        canvas.drawCircle(x, y, radius - paint.strokeWidth, paint)
                         paint.style = Paint.Style.FILL
                     }
-                    paint.color = when {
-                        day > lastActiveDay -> 0xFF808087.toInt()
-                        level == SpendingHeatColors.lastIndex -> Ink.toArgb()
-                        else -> WidgetForeground.toArgb()
-                    }
+                    paint.isFakeBoldText = level == SpendingHeatMap.MAX_INTENSITY
                     canvas.drawText(day.toString(), x, y - baseline, paint)
                 }
             }

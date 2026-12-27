@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -22,10 +23,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.aftermath.data.*
 import com.example.aftermath.domain.*
 import com.example.aftermath.feature.FinanceViewModel
-import com.example.aftermath.ui.theme.Ink
 import com.example.aftermath.ui.theme.Line
 import com.example.aftermath.ui.theme.Muted
 import com.example.aftermath.ui.theme.SpendingHeatColors
+import com.example.aftermath.ui.theme.SpendingHeatLabels
+import com.example.aftermath.ui.theme.spendingHeatContentColor
 import java.math.BigInteger
 import java.time.DayOfWeek
 import java.time.format.TextStyle
@@ -293,6 +295,7 @@ fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
                                         "${total.count} transactions, ${Money.display(total.debits)} in debits"
                                     val isSelected = number == selectedDate.dayOfMonth
                                     val isToday = month == now && number == today.dayOfMonth
+                                    val dateColor = spendingHeatContentColor(level, MaterialTheme.colorScheme.onSurface)
                                     Surface(
                                         onClick = { day = number },
                                         modifier = Modifier.weight(1f).height(tileHeight).semantics {
@@ -302,16 +305,17 @@ fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
                                         },
                                         shape = MaterialTheme.shapes.small,
                                         color = SpendingHeatColors[level],
-                                        contentColor = if (level == SpendingHeatColors.lastIndex) Ink else MaterialTheme.colorScheme.onSurface,
+                                        contentColor = dateColor,
                                         border = when {
-                                            isSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                                            isToday -> BorderStroke(1.dp, MaterialTheme.colorScheme.secondary)
+                                            isSelected -> BorderStroke(1.5.dp, dateColor)
+                                            isToday -> BorderStroke(1.dp, dateColor)
                                             else -> null
                                         }
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(number.toString(), Modifier.clearAndSetSemantics {},
-                                                style = MaterialTheme.typography.labelMedium)
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (level == SpendingHeatMap.MAX_INTENSITY) FontWeight.Bold else null)
                                         }
                                     }
                                 }
@@ -321,12 +325,14 @@ fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Low spending", color = Muted, style = MaterialTheme.typography.labelSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SpendingHeatColors.forEach { color -> Box(Modifier.size(8.dp).background(color, CircleShape)) }
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                SpendingHeatColors.forEachIndexed { level, color ->
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.fillMaxWidth().height(8.dp).background(color, CircleShape))
+                        Text(SpendingHeatLabels[level], Modifier.fillMaxWidth(), color = Muted,
+                            style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+                    }
                 }
-                Text("High spending", color = Muted, style = MaterialTheme.typography.labelSmall)
             }
             HorizontalDivider(color = Line)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

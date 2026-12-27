@@ -26,8 +26,29 @@ class CalendarAndBackupScheduleTest {
         assertEquals(1, heat.intensity(1))
         assertEquals(0, heat.intensity(2))
         assertEquals(0, heat.intensity(12))
-        assertEquals(4, heat.intensity(29))
+        assertEquals(SpendingHeatMap.MAX_INTENSITY, heat.intensity(29))
         assertEquals(125.toBigInteger(), heat.totalDebits)
+    }
+
+    @Test fun heatMapKeepsEqualDebitsTogetherWithinThreeSpendingLevels() {
+        val month = YearMonth.of(2024, 2)
+        val debits = listOf(100, 101, 100, 99, 100_000)
+        val heat = SpendingHeatMap(month, debits.mapIndexed { index, spent ->
+            DailyTotals(month.atDay(index + 1), spent.toBigInteger(), BigInteger.ZERO, 1)
+        })
+
+        assertEquals(listOf(2, 2, 2, 1, 3), debits.indices.map { heat.intensity(it + 1) })
+    }
+
+    @Test fun heatMapGroupsNeighboringAmountsWhenAllSpendingShadesAreUsed() {
+        val month = YearMonth.of(2024, 2)
+        val heat = SpendingHeatMap(month, (1..20).map { day ->
+            DailyTotals(month.atDay(day), day.toBigInteger(), BigInteger.ZERO, 1)
+        })
+        val levels = (1..20).map(heat::intensity)
+
+        assertEquals((1..SpendingHeatMap.MAX_INTENSITY).toList(), levels.distinct())
+        assertEquals(levels.sorted(), levels)
     }
 
     @Test fun backupCadenceUsesCalendarMonthsAndYears() {
