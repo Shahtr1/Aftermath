@@ -238,12 +238,13 @@ private fun InsightRow(icon: FinanceIcon, title: String, detail: String) {
 }
 
 @Composable
-fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit) {
+fun CalendarPage(vm: FinanceViewModel, open: (Long) -> Unit, initialMonth: YearMonth?) {
     val today = vm.ledger.today()
     val now = YearMonth.from(today)
-    var key by rememberSaveable { mutableStateOf(now.toString()) }
+    val startingMonth = initialMonth ?: now
+    var key by rememberSaveable { mutableStateOf(startingMonth.toString()) }
     val month = YearMonth.parse(key)
-    var day by rememberSaveable { mutableIntStateOf(today.dayOfMonth) }
+    var day by rememberSaveable { mutableIntStateOf(if (startingMonth == now) today.dayOfMonth else 1) }
     val filter = remember(month) { EntryFilter(from = month.atDay(1), until = month.atEndOfMonth(), limit = -1) }
     val entries by remember(filter) { vm.ledger.search(filter) }.collectAsStateWithLifecycle(emptyList())
     val groups = remember(entries, month) {

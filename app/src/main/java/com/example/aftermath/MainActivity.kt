@@ -1,6 +1,7 @@
 package com.example.aftermath
 
 import android.Manifest
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,17 +24,24 @@ import com.example.aftermath.ui.FinanceNavigation
 import com.example.aftermath.ui.FinancialPanel
 import com.example.aftermath.ui.IconTile
 import com.example.aftermath.ui.theme.AftermathTheme
+import com.example.aftermath.widget.WIDGET_PAGE_ACTION
 import dagger.hilt.android.AndroidEntryPoint
+import java.time.YearMonth
+
+private const val PENDING_WIDGET_ROUTE = "pendingWidgetRoute"
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
     private val model: FinanceViewModel by viewModels()
     private var unlocked by mutableStateOf(false)
+    private var pendingWidgetRoute by mutableStateOf<String?>(null)
     private var stoppedAt = 0L
     private var lockTimeoutMillis = 30_000L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingWidgetRoute = if (savedInstanceState == null) widgetRoute(intent)
+            else savedInstanceState.getString(PENDING_WIDGET_ROUTE)
         enableEdgeToEdge()
         setContent {
             AftermathTheme {
@@ -71,10 +79,35 @@ class MainActivity : FragmentActivity() {
                         else -> FinanceNavigation(model, {
                             request.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
                         }, { if (android.os.Build.VERSION.SDK_INT >= 33) notification.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                            { done -> authenticate(done) })
+                            { done -> authenticate(done) }, pendingWidgetRoute, { pendingWidgetRoute = null })
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        widgetRoute(intent)?.let { pendingWidgetRoute = it }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(PENDING_WIDGET_ROUTE, pendingWidgetRoute)
+    }
+
+    private fun widgetRoute(intent: Intent): String? {
+        val uri = intent.data ?: return null
+        if (intent.action != WIDGET_PAGE_ACTION || uri.scheme != "aftermath" || uri.host != "widget") return null
+        return when (uri.path) {
+            "/home" -> "home"
+            "/budget" -> "budget"
+            "/calendar" -> {
+                val month = uri.getQueryParameter("month")?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
+                if (month != null && month.year in 1..9999) "calendar?month=$month" else "calendar"
+            }
+            else -> null
         }
     }
 

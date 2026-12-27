@@ -25,6 +25,7 @@ import androidx.glance.background
 import androidx.glance.currentState
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
+import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
@@ -138,7 +139,8 @@ private fun CalendarContent(heatMap: SpendingHeatMap, today: LocalDate) {
         if (dayDescriptions.isNotEmpty()) append(" Spending intensity by date, relative to this month. $dayDescriptions")
         else if (month <= currentMonth) append(" No debits observed.")
     }
-    Column(GlanceModifier.fillMaxSize().background(WidgetBackground).padding(10.dp)) {
+    val openCalendar = openWidgetPage(LocalContext.current, "calendar?month=$month")
+    Column(GlanceModifier.fillMaxSize().background(WidgetBackground).clickable(openCalendar).padding(10.dp)) {
         Row(GlanceModifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
             MonthArrow(R.drawable.ic_widget_chevron_left, "Previous month", -1)
             Text(title, modifier = GlanceModifier.defaultWeight(),

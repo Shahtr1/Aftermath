@@ -19,6 +19,7 @@ import androidx.core.graphics.createBitmap
 import androidx.glance.*
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.ActionParameters
+import androidx.glance.action.clickable
 import androidx.glance.appwidget.*
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
@@ -79,7 +80,9 @@ class FinanceWidget : GlanceAppWidget() {
         val private = hideByDefault || hideAmounts
         val size = LocalSize.current
         val compact = size.height < 105.dp
-        Column(GlanceModifier.fillMaxSize().background(WidgetBackground).padding(if (compact) 8.dp else 10.dp)) {
+        val openPage = openWidgetPage(LocalContext.current, if (showHealth) "budget" else "home")
+        Column(GlanceModifier.fillMaxSize().background(WidgetBackground).clickable(openPage)
+            .padding(if (compact) 8.dp else 10.dp)) {
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val title = when {
                     showHealth -> "Budget health"

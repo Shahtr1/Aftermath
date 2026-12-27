@@ -44,7 +44,8 @@ internal val monthFormat = DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Lo
 
 @Composable
 fun FinanceNavigation(vm: FinanceViewModel, grantSms: () -> Unit,
-    grantNotifications: () -> Unit, authenticate: (() -> Unit) -> Unit) {
+    grantNotifications: () -> Unit, authenticate: (() -> Unit) -> Unit,
+    widgetRoute: String?, onWidgetOpened: () -> Unit) {
     val nav = rememberNavController()
     val back by nav.currentBackStackEntryAsState()
     val route = back?.destination?.route ?: "home"
@@ -61,6 +62,14 @@ fun FinanceNavigation(vm: FinanceViewModel, grantSms: () -> Unit,
             }
         }) { vm.ledger.setDeleted(ids, true) }
     }
+    LaunchedEffect(widgetRoute) {
+        widgetRoute?.let { destination ->
+            nav.navigate(destination) {
+                popUpTo("home") { inclusive = destination == "home" }
+            }
+            onWidgetOpened()
+        }
+    }
     LaunchedEffect(error) {
         error?.let { snackbar.showSnackbar(it); vm.error.value = null }
     }
@@ -76,7 +85,7 @@ fun FinanceNavigation(vm: FinanceViewModel, grantSms: () -> Unit,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             if (!route.startsWith("form") && !route.startsWith("budgetEdit") && !route.startsWith("accountEdit")) {
-                val title = if (route == "home") "Aftermath" else tabs[route]?.first ?: when (route.substringBefore('/')) {
+                val title = if (route == "home") "Aftermath" else tabs[route]?.first ?: when (route.substringBefore('/').substringBefore('?')) {
                     "entry" -> "Transaction"
                     "settings" -> "Settings"
                     "review" -> "Review Centre"
@@ -127,7 +136,14 @@ fun FinanceNavigation(vm: FinanceViewModel, grantSms: () -> Unit,
                 BudgetPage(vm, dashboard, openEntry, { nav.navigate("accounts") }) { nav.navigate("budgetEdit/$it") }
             }
             composable("insights") { InsightsPage(vm, dashboard) }
-            composable("calendar") { CalendarPage(vm, openEntry) }
+            composable("calendar?month={month}", arguments = listOf(navArgument("month") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            })) { entry ->
+                val month = entry.arguments?.getString("month")?.let(YearMonth::parse)
+                CalendarPage(vm, openEntry, month)
+            }
             composable("settings") { SettingsPage(vm, grantSms, grantNotifications, authenticate) { nav.navigate(it) } }
             composable("accounts") { AccountsPage(vm, dashboard) { nav.navigate("accountEdit/$it") } }
             composable("diagnostics") { DiagnosticsPage(vm) }
